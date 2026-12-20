@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from cam.data.loaders import make_dataset
+from cam.eval.data import get_labels, get_num_classes
 
 
 def _write_tar_shard(tar_path: Path, samples: list[tuple[str, int]]) -> dict[str, dict[str, int]]:
@@ -206,3 +207,6 @@ def test_multicrop_transform_compatibility_with_imagenet_quix(tmp_path: Path):
     sample, label = ds[0]
     assert isinstance(sample, dict) and "global_crops" in sample and len(sample["global_crops"]) == 2
     assert isinstance(label, int)
+    # Regression test: cam.eval.data.get_num_classes / get_labels requires StandardTransform compatibility
+    assert get_num_classes(ds) == 10
+    assert len(get_labels(ds)) == 30

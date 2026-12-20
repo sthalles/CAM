@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import torch
 from torch.utils.data import Dataset
+from torchvision.datasets.vision import StandardTransform
 
 logger = logging.getLogger("cam")
 
@@ -90,7 +91,9 @@ class ImageNetQuix(Dataset):
         self.root = os.path.normpath(root)
         self.transform = transform
         self.target_transform = target_transform
-        self.transforms = transforms
+        self.transforms = (
+            transforms if transforms is not None else StandardTransform(transform, target_transform)
+        )
         self.skew_classes = int(skew_classes)
         self.skew_factor = int(skew_factor)
         self.skew_seed = int(skew_seed)
@@ -327,10 +330,5 @@ class ImageNetQuix(Dataset):
 
         if self.transforms is not None:
             image, target = self.transforms(image, target)
-        else:
-            if self.transform is not None:
-                image = self.transform(image)
-            if self.target_transform is not None:
-                target = self.target_transform(target)
 
         return image, target
