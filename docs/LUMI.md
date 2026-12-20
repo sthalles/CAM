@@ -105,3 +105,9 @@ sbatch --partition=standard-g --nodes=2 --time=12:00:00 \
 sbatch --partition=small-g --nodes=1 --mem=480G --time=48:00:00 \
   scripts/lumi/train_cam.sbatch ot_cam_8g cam/configs/train/ot_cam_vitb_100ep_lumi.yaml
 ```
+
+---
+
+## 6. Official LUMI References
+- **PyTorch on LUMI (EasyBuild / Singularity containers & recipes):** https://lumi-supercomputer.github.io/LUMI-EasyBuild-docs/p/PyTorch/
+- **LUMI Slurm Partitions & Billing:** https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/
