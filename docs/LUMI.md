@@ -122,6 +122,20 @@ sbatch --partition=small-g --nodes=1 --mem=480G --time=48:00:00 \
 
 ---
 
-## 6. Official LUMI References
+## 6. Verified Multi-Node Throughput & VRAM (ViT-B/16 OT-CAM, Eager BF16)
+
+Measured on LUMI-G MI250X (`standard-g` 50-step steady-state window iters 21–40, post-MIOpen warmup, `train.compile=false`, `ot_cam_vitb_100ep_lumi.yaml`, global batch size 1,024, commit `12b7357`):
+
+| Configuration | Nodes × GCDs | Local BS | Global BS | Steady-State Iter Time | Throughput | Peak VRAM / GCD | Est. 100 ep (125K it) |
+|---|---|---|---|---|---|---|---|
+| **16 GPUs** (`24645686`) | 2 × 8 | 64 | 1,024 | **0.795 s/iter** (`data: 0.0003s`) | ~1,288 img/s | **18,591 MB** (~18.2 GiB) | ~27.6 h |
+| **32 GPUs** (`24645685`) | 4 × 8 | 32 | 1,024 | **0.516 s/iter** (`data: 0.0002s`) | ~1,985 img/s | **10,217 MB** (~10.0 GiB) | ~17.9 h |
+
+- **32-GPU `dev-g` smoke verification (`24645684`)**: completed 10/10 steps in `2m 08s` (`ExitCode 0:0`), loss `12.7720 → 11.9477`, peak VRAM `10,217 MB/GCD`, all 32 FSDP2 `.distcp` checkpoint shards and all 13 `.npy` memory buffers saved cleanly.
+- **Scaling**: 32 GPUs provides a **1.54×** wall-clock speedup over 16 GPUs at matched global batch size 1,024 while cutting peak VRAM per GCD from 18.2 GiB to 10.0 GiB, fitting a full 100-epoch ViT-B/16 pre-training run comfortably inside a single 24-hour `standard-g` allocation.
+
+---
+
+## 7. Official LUMI References
 - **PyTorch on LUMI (EasyBuild / Singularity containers & recipes):** https://lumi-supercomputer.github.io/LUMI-EasyBuild-docs/p/PyTorch/
 - **LUMI Slurm Partitions & Billing:** https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/
