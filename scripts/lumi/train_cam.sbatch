@@ -1,16 +1,16 @@
 #!/bin/bash
-# Production multi-node OT-CAM training launcher on LUMI standard-g / small-g.
-# Supports 16 GPUs (--nodes=2) or 32 GPUs (--nodes=4).
+# Production multi-node OT-CAM training launcher on LUMI standard-g (16/32 GPUs) or small-g (<=8 GPUs).
 # Usage:
 #   sbatch --partition=standard-g --nodes=4 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_OPTS...]
-#   sbatch --partition=small-g --nodes=2 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=64
+#   sbatch --partition=standard-g --nodes=2 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=64
+#   sbatch --partition=small-g --nodes=1 --mem=480G scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML>
 #SBATCH --account=project_465003462
 #SBATCH --partition=standard-g
 #SBATCH --nodes=4
 #SBATCH --gpus-per-node=8
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=56
-#SBATCH --mem=480G
+#SBATCH --mem=0
 #SBATCH --time=24:00:00
 #SBATCH --job-name=ot-cam
 #SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out

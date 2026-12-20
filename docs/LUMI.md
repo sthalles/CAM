@@ -55,13 +55,13 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
 
 ## 4. LUMI GPU Partitions & 16 / 32 GPU Allocations
 
-Each LUMI-G node has **8 MI250X GCDs** (`--gpus-per-node=8`), 56 usable CPU cores (`--cpus-per-task=56`), and 480 GB usable RAM (`--mem=480G`).
+Each LUMI-G node has **8 MI250X GCDs** (`--gpus-per-node=8`), 56 usable CPU cores (`--cpus-per-task=56`), and 480 GB usable RAM. Per the [LUMI partition docs](https://docs.lumi-supercomputer.eu/runjobs/scheduled-jobs/partitions/):
 
-| Partition | Total Nodes | Max Nodes / Job | Max Walltime | Use For |
-|---|---|---|---|---|
-| **`dev-g`** | 51 | 32 (256 GPUs) | `03:00:00` | Debugging, smoke tests (8 / 16 / 32 GPUs) |
-| **`small-g`** | 199 | 4 (32 GPUs) | `3-00:00:00` | 16-GPU (2-node) & 32-GPU (4-node) experiments needing >48h |
-| **`standard-g`** | 2,728 | 1024 | `2-00:00:00` | Primary partition for 16-GPU (2-node) & 32-GPU (4-node) full-node training |
+| Partition | Allocation Unit | Max GPUs / Job | Max Walltime | Concurrency / Billing Notes | Use For |
+|---|---|---|---|---|---|
+| **`dev-g`** | Resource / node | Up to 32 nodes (16 node-hours max) | `03:00:00` | **1 job/user**, **2 jobs/project** concurrently | Debugging & smoke tests (8 / 16 / 32 GPUs) |
+| **`small-g`** | Sub-node (resource) | **8 GPUs total** (across up to 4 nodes) | `3-00:00:00` | Billed by requested GPUs; may share node | 1–8 GPU jobs (evals, k-NN, linear, NYU depth, ADE20K, DAVIS, or 8-GPU runs >48h) |
+| **`standard-g`** | Whole node | Up to 1,024 nodes | `2-00:00:00` | Whole-node billing (`--mem=0`); 2,728 total nodes | **Primary partition for all 16-GPU (2-node) and 32-GPU (4-node) pre-training** |
 
 ### Multi-Node Networking & Caches (Required on LUMI)
 - `SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3` — routes RCCL over LUMI's Cray Slingshot HSN.
@@ -72,7 +72,7 @@ Each LUMI-G node has **8 MI250X GCDs** (`--gpus-per-node=8`), 56 usable CPU core
 
 ## 5. Launch Recipes
 
-### Debugging Smoke Tests (`dev-g`)
+### Debugging Smoke Tests (`dev-g`, 1 job/user at a time)
 ```bash
 # 16 GPUs (2 nodes x 8 GCDs)
 sbatch --nodes=2 scripts/lumi/smoke_test.sbatch smoke_16gpu
@@ -81,20 +81,27 @@ sbatch --nodes=2 scripts/lumi/smoke_test.sbatch smoke_16gpu
 sbatch --nodes=4 scripts/lumi/smoke_test.sbatch smoke_32gpu
 ```
 
-### Production Experiments (`standard-g` / `small-g`)
+### Production Pre-Training (`standard-g`, whole-node `--mem=0`)
 ```bash
 # 32 GPUs (4 nodes, global BS = 32 * 32 = 1024) on standard-g
 sbatch --partition=standard-g --nodes=4 --time=24:00:00 \
   scripts/lumi/train_cam.sbatch ot_cam_vitb_100ep cam/configs/train/ot_cam_vitb_100ep_lumi.yaml
 
-# 16 GPUs (2 nodes, global BS = 64 * 16 = 1024) on small-g
-sbatch --partition=small-g --nodes=2 --time=48:00:00 \
+# 16 GPUs (2 nodes, global BS = 64 * 16 = 1024) on standard-g
+sbatch --partition=standard-g --nodes=2 --time=36:00:00 \
   scripts/lumi/train_cam.sbatch ot_cam_vitb_100ep_16g cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
   train.batch_size_per_gpu=64
 
-# ImageNet-LT (using lt_train.json already in /scratch/project_465003462/data/IN1k)
+# ImageNet-LT on 16 GPUs (using lt_train.json already in /scratch/project_465003462/data/IN1k)
 sbatch --partition=standard-g --nodes=2 --time=12:00:00 \
   scripts/lumi/train_cam.sbatch ot_cam_in1k_lt cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
   train.dataset_path=ImageNetLTQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k \
   train.batch_size_per_gpu=64
+```
+
+### Single-Node / Evaluation Jobs (`small-g`, ≤8 GPUs total)
+```bash
+# 8 GPUs (1 node) on small-g (up to 3 days)
+sbatch --partition=small-g --nodes=1 --mem=480G --time=48:00:00 \
+  scripts/lumi/train_cam.sbatch ot_cam_8g cam/configs/train/ot_cam_vitb_100ep_lumi.yaml
 ```
