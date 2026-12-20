@@ -51,7 +51,7 @@ class BaseMemory(nn.Module, ABC):
         self.register_buffer("queue_usage", torch.zeros(self.K, dtype=torch.float))
         self.register_buffer("queue_last_hit_age", torch.zeros(self.K, dtype=torch.float))
         self.register_buffer("queue_second_chance", torch.zeros(self.K, dtype=torch.float))
-        self.register_buffer("queue_label", torch.full((self.K,), -1, dtype=torch.long))
+        self.register_buffer("queue_label", torch.full((self.K,), -1.0, dtype=torch.float))
 
         # Scalar Dustbin Potential tau_ins (used by Dustbin UOT)
         self.register_buffer(

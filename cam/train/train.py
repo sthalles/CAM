@@ -692,7 +692,7 @@ def main(argv=None):
     model._apply(
         lambda t: torch.full_like(
             t,
-            fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1)),
+            fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1) - 1),
             device="cuda",
         ),
         recurse=True,

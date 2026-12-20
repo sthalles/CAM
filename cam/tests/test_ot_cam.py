@@ -47,7 +47,7 @@ def test_nan_meta_init_clean():
     mem._apply(
         lambda t: torch.full_like(
             t,
-            fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1)),
+            fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1) - 1),
         ),
         recurse=True,
     )
