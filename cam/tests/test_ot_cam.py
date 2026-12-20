@@ -16,25 +16,25 @@ from cam.layers.memory import Memory
 
 
 def _make_memory(**overrides) -> Memory:
-    defaults = dict(
-        K=256,
-        partition_size=64,
-        out_dim=32,
-        num_tasks=4,
-        threshold_initial=0.75,
-        routing_mode="dustbin_uot",
-        eviction_mode="clock",
-        refinement_ratio=0.30,
-        refinement_momentum=0.90,
-        target_update_size=32,
-        ot_eps=0.05,
-        ot_reg_m=0.5,
-        ot_iters=5,
-        ot_topk=16,
-        ot_slot_capacity=4.0,
-        max_age_multiplier=4.0,
-        clock_hit_threshold=0.25,
-    )
+    defaults = {
+        "K": 256,
+        "partition_size": 64,
+        "out_dim": 32,
+        "num_tasks": 4,
+        "threshold_initial": 0.75,
+        "routing_mode": "dustbin_uot",
+        "eviction_mode": "clock",
+        "refinement_ratio": 0.30,
+        "refinement_momentum": 0.90,
+        "target_update_size": 32,
+        "ot_eps": 0.05,
+        "ot_reg_m": 0.5,
+        "ot_iters": 5,
+        "ot_topk": 16,
+        "ot_slot_capacity": 4.0,
+        "max_age_multiplier": 4.0,
+        "clock_hit_threshold": 0.25,
+    }
     defaults.update(overrides)
     mem = Memory(**defaults)
     mem.init_weights()

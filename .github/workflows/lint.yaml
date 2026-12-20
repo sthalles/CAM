@@ -19,6 +19,10 @@ jobs:
           pip install ruff mypy pytest omegaconf
           pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
       - name: Ruff lint
-        run: ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/data/datasets/image_net_quix.py cam/tests/
+        run: ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/tests/
+      - name: Mypy typecheck
+        run: mypy cam/layers/cam_head.py cam/data/datasets/image_net_quix.py
+      - name: Check for leftover debug tags
+        run: "! grep -rn --exclude-dir=__pycache__ '\\[DEBUG-' cam/ scripts/"
       - name: Unit tests
         run: pytest -q cam/tests/

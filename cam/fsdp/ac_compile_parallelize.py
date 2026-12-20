@@ -5,11 +5,11 @@
 
 import logging
 from functools import partial
-from typing import Any, Dict, List
+from typing import Any
 
 import torch
 import torch.distributed as dist
-import torch.nn as nn
+from torch import nn
 try:
     from torch.distributed._composable.fsdp import MixedPrecisionPolicy, fully_shard
 except ImportError:
@@ -92,7 +92,7 @@ def compile_transformer(cfg, model: nn.Module):
         model.blocks[block_id] = wrap_compile_block(block, cfg.train.cudagraphs, is_backbone_block=True)
 
 
-_SHARDING_STRATEGY_RESHARD: Dict[str, bool] = {
+_SHARDING_STRATEGY_RESHARD: dict[str, bool] = {
     "SHARD_GRAD_OP": False,
     "FULL_SHARD": True,
 }
@@ -135,7 +135,7 @@ def unify_fsdp_comm_context(trained_model: nn.ModuleDict) -> None:
                 state._fsdp_param_group.comm_ctx = shared_comm_ctx
 
 
-def fsdp_convnext(fsdp_config: Dict[str, Any], model: nn.Module, reshard_after_forward: bool = True):
+def fsdp_convnext(fsdp_config: dict[str, Any], model: nn.Module, reshard_after_forward: bool = True):
     stages = model.stages
     assert isinstance(stages, nn.ModuleList)
     # FSDP wrap at stage level
@@ -155,7 +155,7 @@ def fsdp_convnext(fsdp_config: Dict[str, Any], model: nn.Module, reshard_after_f
     # register_fsdp_forward_method(model, "get_intermediate_layers")
 
 
-def fsdp_transformer(fsdp_config: Dict[str, Any], model: nn.Module, reshard_after_forward: bool = True):
+def fsdp_transformer(fsdp_config: dict[str, Any], model: nn.Module, reshard_after_forward: bool = True):
     # Backbone - FSDP every block
     blocks = model.blocks
     assert isinstance(blocks, nn.ModuleList)
@@ -173,10 +173,10 @@ def fsdp_transformer(fsdp_config: Dict[str, Any], model: nn.Module, reshard_afte
 
 def ac_compile_parallelize(
     trained_model: nn.ModuleDict,
-    inference_only_models: List[nn.ModuleDict],
+    inference_only_models: list[nn.ModuleDict],
     cfg: Any,
     trained_model_process_group: dist.ProcessGroup | None = None,
-    inference_only_models_process_groups: List[dist.ProcessGroup] | None = None,
+    inference_only_models_process_groups: list[dist.ProcessGroup] | None = None,
 ) -> None:
     """
     Order of the wrappers:
@@ -196,16 +196,16 @@ def ac_compile_parallelize(
 
     # FSDP utils for each architecture type
     ARCH_TYPE_MAP = {
-        ConvNeXt: dict(
-            compile_fn=compile_convnext,
-            fsdp_fn=fsdp_convnext,
-            activation_checkpointing_fn=activation_checkpoint_convnext,
-        ),
-        DinoVisionTransformer: dict(
-            compile_fn=compile_transformer,
-            fsdp_fn=fsdp_transformer,
-            activation_checkpointing_fn=activation_checkpoint_transformer,
-        ),
+        ConvNeXt: {
+            "compile_fn": compile_convnext,
+            "fsdp_fn": fsdp_convnext,
+            "activation_checkpointing_fn": activation_checkpoint_convnext,
+        },
+        DinoVisionTransformer: {
+            "compile_fn": compile_transformer,
+            "fsdp_fn": fsdp_transformer,
+            "activation_checkpointing_fn": activation_checkpoint_transformer,
+        },
     }
 
     # 1/ AC on blocks

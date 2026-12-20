@@ -16,4 +16,4 @@ Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agent
 
 ## Cluster & Workflow Notes
 
-- LUMI cluster (git-only deploy, `cam-env.sqsh` container, `dev-g`/`small-g`/`standard-g` allocations, `quixdata` datasets, operational gotchas): see `docs/LUMI.md`.
+- LUMI cluster (GitHub-synced deploy via `scripts/lumi/sync_and_test.sh`, `cam-env.sqsh` container, `dev-g`/`small-g`/`standard-g` allocations, `quixdata` datasets, multi-node hang bisection): see `docs/LUMI.md`.

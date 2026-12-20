@@ -2,8 +2,8 @@
 
 import logging
 import os
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable, Optional
 
 import torch
 from torch.utils.data import Dataset
@@ -33,13 +33,13 @@ class ImageNetQuix(Dataset):
         *,
         split: "_Split",
         root: str,
-        extra: Optional[str] = None,
-        index: Optional[str] = None,
+        extra: str | None = None,
+        index: str | None = None,
         skew_classes: int = 0,
         skew_factor: int = 1,
-        transforms: Optional[Callable] = None,
-        transform: Optional[Callable] = None,
-        target_transform: Optional[Callable] = None,
+        transforms: Callable | None = None,
+        transform: Callable | None = None,
+        target_transform: Callable | None = None,
     ) -> None:
         del extra  # Accepted for backward compatibility with ImageNet config strings.
         from quixdata import QuixDataset
@@ -66,7 +66,7 @@ class ImageNetQuix(Dataset):
             val_idx_fname=val_idx_fname,
         )
 
-        self._sample_indices: Optional[torch.Tensor] = None
+        self._sample_indices: torch.Tensor | None = None
         if is_train and skew_classes > 0 and skew_factor > 1:
             self._build_skewed_indices(skew_classes=int(skew_classes), skew_factor=int(skew_factor))
 

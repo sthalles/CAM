@@ -43,18 +43,20 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
 
 ## 3. GitHub-Synced Remote Workflow
 
-Local dev, GitHub (`origin`), and LUMI must stay strictly in sync through GitHub (never ad-hoc file copies or direct SSH pushes):
+Local dev, GitHub (`origin`), and LUMI stay strictly in sync through GitHub via `scripts/lumi/sync_and_test.sh`:
 
 1. Edit and commit locally on branch `feat/ot-cam`.
-2. Push to GitHub (`origin`):
+2. Push to GitHub (`origin`), fast-forward LUMI from `origin`, and run unit tests inside LUMI's container in one command:
    ```bash
-   git push origin feat/ot-cam
+   bash scripts/lumi/sync_and_test.sh
    ```
-3. Sync LUMI from GitHub:
-   ```bash
-   ssh lumi 'cd /project/project_465003462/thalles/CAM && git fetch origin && git checkout feat/ot-cam && git pull --ff-only origin feat/ot-cam'
-   ```
-4. Run unit tests (`ssh lumi 'cd /project/project_465003462/thalles/CAM && bash scripts/lumi/run_tests.sh'`) before submitting SLURM GPU jobs—never run training on login nodes (`uan*`).
+   (`sync_and_test.sh` reads `GITHUB_TOKEN` via an ephemeral in-memory git credential helper without printing or persisting it.)
+3. Submit SLURM GPU jobs only after unit tests pass—never run training on login nodes (`uan*`).
+
+### Multi-Node Hang Bisection Checklist
+If a multi-node job stalls mid-training, bisect in **2 steps** before tuning individual env vars:
+1. **Split Slingshot/`aws-ofi-nccl` vs. PyTorch/FSDP2**: run a short job with `--export=ALL,SINGULARITYENV_NCCL_NET_PLUGIN=none,SINGULARITYENV_NCCL_NET=Socket`. If it still hangs over pure sockets, the deadlock is in PyTorch/FSDP2, not Slingshot.
+2. **Inspect collective order and CUDA streams**: run with `--export=ALL,SINGULARITYENV_NCCL_DEBUG=INFO,SINGULARITYENV_NCCL_DEBUG_SUBSYS=COLL` and verify every rank issues identical `(op, count)` sequences without multiple unsynchronized CUDA streams sharing one RCCL communicator.
 
 ### Operational Gotchas
 - Always wrap non-interactive remote SSH checks with `timeout 15` so a dropped socket never hangs a session.
