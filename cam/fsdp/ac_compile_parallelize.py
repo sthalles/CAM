@@ -92,6 +92,12 @@ def compile_transformer(cfg, model: nn.Module):
         model.blocks[block_id] = wrap_compile_block(block, cfg.train.cudagraphs, is_backbone_block=True)
 
 
+_SHARDING_STRATEGY_RESHARD: Dict[str, bool] = {
+    "SHARD_GRAD_OP": False,
+    "FULL_SHARD": True,
+}
+
+
 def should_reshard_after_forward(cfg: Any) -> bool:
     """Map config sharding_strategy to FSDP2 reshard_after_forward policy.
 
@@ -99,7 +105,12 @@ def should_reshard_after_forward(cfg: Any) -> bool:
     (reshard_after_forward=False), eliminating concurrent backward AllGather/ReduceScatter
     streams on the shared NCCL/RCCL communicator and halving backward communication.
     """
-    return str(cfg.compute_precision.sharding_strategy) != "SHARD_GRAD_OP"
+    strategy = str(cfg.compute_precision.sharding_strategy)
+    if strategy not in _SHARDING_STRATEGY_RESHARD:
+        raise ValueError(
+            f"Unsupported sharding_strategy {strategy!r}; expected one of {sorted(_SHARDING_STRATEGY_RESHARD)}"
+        )
+    return _SHARDING_STRATEGY_RESHARD[strategy]
 
 
 def unify_fsdp_comm_context(trained_model: nn.ModuleDict) -> None:
