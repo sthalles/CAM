@@ -102,6 +102,28 @@ def should_reshard_after_forward(cfg: Any) -> bool:
     return str(cfg.compute_precision.sharding_strategy) != "SHARD_GRAD_OP"
 
 
+def unify_fsdp_comm_context(trained_model: nn.ModuleDict) -> None:
+    """Bind all submodels of trained_model (backbone, cam_head, ibot_head) to one FSDPCommContext.
+
+    nn.ModuleDict cannot be passed directly to fully_shard(), so each submodel is its own
+    FSDP2 root. Sharing backbone's FSDPCommContext ensures every submodel schedules AllGather
+    and ReduceScatter on the same unified CUDA streams rather than racing concurrent streams
+    onto a single NCCL/RCCL communicator during backward.
+    """
+    root_state: FSDPState = trained_model["backbone"]._get_fsdp_state()
+    root_state._lazy_init()
+    shared_comm_ctx = root_state._comm_ctx
+    for k, submod in trained_model.items():
+        if k == "backbone":
+            continue
+        sub_state: FSDPState = submod._get_fsdp_state()
+        sub_state._lazy_init()
+        for state in sub_state._state_ctx.all_states:
+            state._comm_ctx = shared_comm_ctx
+            if state._fsdp_param_group is not None:
+                state._fsdp_param_group.comm_ctx = shared_comm_ctx
+
+
 def fsdp_convnext(fsdp_config: Dict[str, Any], model: nn.Module, reshard_after_forward: bool = True):
     stages = model.stages
     assert isinstance(stages, nn.ModuleList)
@@ -224,20 +246,14 @@ def ac_compile_parallelize(
                 )
             else:
                 model[k] = fully_shard(model[k], **fsdp_config, reshard_after_forward=reshard_after_forward)
-        if is_trained:
-            # Wrap the trained ModuleDict as a single FSDP2 root so backbone, cam_head, and
-            # ibot_head share one FSDPCommContext (one all_gather_stream and one
-            # reduce_scatter_stream) instead of launching concurrent unsynchronized streams
-            # onto the same NCCL/RCCL communicator during backward.
-            fully_shard(model, **fsdp_config, reshard_after_forward=reshard_after_forward)
 
     # 4/ Move to `cuda` device
     for model in all_models:
         model.to_empty(device="cuda")
 
-    # Eagerly initialize the single trained FSDP2 root so all child states bind to the
-    # unified FSDPCommContext before individual submodels (backbone/heads) run forward.
-    trained_model._get_fsdp_state()._lazy_init()
+    # Unify FSDPCommContext across trained submodels (backbone/heads) so all backward
+    # collectives serialize on one reduce_scatter_stream instead of racing across roots.
+    unify_fsdp_comm_context(trained_model)
 
     # 5/ FSDP2: Reshard immediately after forward for inference-only models
     for model in inference_only_models:

@@ -80,7 +80,7 @@ Each LUMI-G node has **8 MI250X GCDs** (`--gpus-per-node=8`), 56 usable CPU core
 - `SINGULARITYENV_TORCH_NCCL_ASYNC_ERROR_HANDLING=1` — fails fast with diagnostics instead of silent hangs on collective timeouts.
 - `SINGULARITYENV_MIOPEN_USER_DB_PATH=/tmp/miopen-$USER-$SLURM_JOB_ID` and `SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR=/tmp/miopen-$USER-$SLURM_JOB_ID` — keeps MIOpen SQLite caches on node-local `/tmp` (avoids Lustre locking hangs).
 - `SINGULARITYENV_OMP_NUM_THREADS=1` — prevents OpenMP oversubscription across 8 ranks per node.
-- **FSDP2 Single-Root `SHARD_GRAD_OP` (`reshard_after_forward=False`)**: `cam/fsdp/ac_compile_parallelize.py` wraps `student` (`backbone`, `cam_head`, `ibot_head`) under a single FSDP2 root with `reshard_after_forward=False` under `SHARD_GRAD_OP`. Keeping all submodels on one `FSDPCommContext` and eliminating concurrent backward `AllGather`/`ReduceScatter` streams on the shared RCCL communicator prevents multi-node (4-node / 32-GPU) GPU-stream deadlocks.
+- **FSDP2 Unified Comm Context & `SHARD_GRAD_OP` (`reshard_after_forward=False`)**: `cam/fsdp/ac_compile_parallelize.py` honors `SHARD_GRAD_OP` (`reshard_after_forward=False`, skipping backward prefetch) and binds `student` submodels (`backbone`, `cam_head`, `ibot_head`) to one shared `FSDPCommContext`. Keeping all submodels on one unified communication stream and eliminating concurrent backward `AllGather`/`ReduceScatter` streams on the shared RCCL communicator prevents multi-node (4-node / 32-GPU) GPU-stream deadlocks.
 
 ---
 

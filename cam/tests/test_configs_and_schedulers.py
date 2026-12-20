@@ -11,7 +11,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from cam.configs.config import get_default_config
 from cam.data.loaders import _parse_dataset_str
-from cam.fsdp.ac_compile_parallelize import should_reshard_after_forward
+from cam.fsdp.ac_compile_parallelize import should_reshard_after_forward, unify_fsdp_comm_context
 from cam.train.train import build_schedulers
 
 
@@ -71,6 +71,48 @@ def test_fsdp_reshard_policy_matches_sharding_strategy():
 
     cfg_full = OmegaConf.merge(cfg, {"compute_precision": {"sharding_strategy": "FULL_SHARD"}})
     assert should_reshard_after_forward(cfg_full) is True
+
+
+def test_unify_fsdp_comm_context_shares_single_context():
+    """All trained submodels (backbone, cam_head, ibot_head) must bind to backbone's FSDPCommContext."""
+    from types import SimpleNamespace
+    import torch.nn as nn
+
+    def _make_stub_fsdp_mod(tag: str):
+        comm_ctx = SimpleNamespace(name=tag)
+        param_group = SimpleNamespace(comm_ctx=comm_ctx)
+        child_state = SimpleNamespace(_comm_ctx=comm_ctx, _fsdp_param_group=param_group)
+        root_state = SimpleNamespace(
+            _comm_ctx=comm_ctx,
+            _fsdp_param_group=param_group,
+            _state_ctx=SimpleNamespace(all_states=[]),
+            lazy_called=False,
+        )
+        root_state._state_ctx.all_states = [root_state, child_state]
+
+        def _lazy_init():
+            root_state.lazy_called = True
+
+        root_state._lazy_init = _lazy_init
+
+        class _StubMod(nn.Module):
+            def _get_fsdp_state(self):
+                return root_state
+
+        return _StubMod(), root_state, child_state
+
+    backbone, bb_root, bb_child = _make_stub_fsdp_mod("backbone")
+    cam_head, ch_root, ch_child = _make_stub_fsdp_mod("cam_head")
+    ibot_head, ih_root, ih_child = _make_stub_fsdp_mod("ibot_head")
+
+    student = nn.ModuleDict({"backbone": backbone, "cam_head": cam_head, "ibot_head": ibot_head})
+    unify_fsdp_comm_context(student)
+
+    shared = bb_root._comm_ctx
+    for st in (bb_root, bb_child, ch_root, ch_child, ih_root, ih_child):
+        assert st._comm_ctx is shared
+        assert st._fsdp_param_group.comm_ctx is shared
+    assert bb_root.lazy_called and ch_root.lazy_called and ih_root.lazy_called
 
 
 def test_lumi_sbatch_scripts_export_required_multinode_env():
