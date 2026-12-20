@@ -312,6 +312,14 @@ def build_data_loader_from_cfg(
         # target_transform=lambda _: (),
         target_transform=None,
     )
+    if (
+        hasattr(dataset, "save_skew_metadata")
+        and getattr(dataset, "skew_classes", 0) > 0
+        and distributed.is_main_process()
+    ):
+        meta_path = os.path.join(cfg.train.output_dir, "skew_metadata.json")
+        dataset.save_skew_metadata(meta_path)
+        logger.info("Saved frequency-skew class metadata to %s", meta_path)
 
     if isinstance(dataset, torch.utils.data.IterableDataset):
         sampler_type = SamplerType.INFINITE

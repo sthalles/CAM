@@ -3,8 +3,12 @@
 # This software may be used and distributed in accordance with
 # the terms of the DINOv3 License Agreement.
 
+import json
 import logging
+import os
+from collections.abc import Mapping, Sequence
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -323,3 +327,203 @@ def accuracy(output, target, topk=(1,)):
     pred = pred.t()
     correct = pred.eq(target.reshape(1, -1).expand_as(pred))
     return [correct[:k].reshape(-1).float().sum(0) * 100.0 / batch_size for k in topk]
+
+
+def build_shot_class_groups(
+    class_counts: Mapping[int, int] | Sequence[int] | np.ndarray,
+    *,
+    many_threshold: int = 100,
+    medium_threshold: int = 20,
+) -> dict[str, list[int]]:
+    """Partition classes into ImageNet-LT shot buckets: Many (>100), Medium (20..100), Few (<20)."""
+    if medium_threshold > many_threshold:
+        raise ValueError(f"medium_threshold ({medium_threshold}) must be <= many_threshold ({many_threshold})")
+    if isinstance(class_counts, Mapping):
+        items = sorted((int(k), int(v)) for k, v in class_counts.items())
+    else:
+        items = [(i, int(v)) for i, v in enumerate(class_counts)]
+
+    many: list[int] = []
+    medium: list[int] = []
+    few: list[int] = []
+    for cls_id, count in items:
+        if count > many_threshold:
+            many.append(cls_id)
+        elif count >= medium_threshold:
+            medium.append(cls_id)
+        else:
+            few.append(cls_id)
+    return {"many": many, "medium": medium, "few": few}
+
+
+def load_class_groups(
+    source: str,
+    *,
+    num_classes: int,
+    many_threshold: int = 100,
+    medium_threshold: int = 20,
+) -> dict[str, list[int]]:
+    """Load named class groups from skew metadata JSON, lt_train.json sample-key list, or a dataset string."""
+    if os.path.isfile(source):
+        with open(source, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            if "class_groups" in data and isinstance(data["class_groups"], dict):
+                return {str(name): [int(c) for c in ids] for name, ids in data["class_groups"].items()}
+            if "class_counts" in data and isinstance(data["class_counts"], dict):
+                counts = np.zeros(num_classes, dtype=np.int64)
+                for k, v in data["class_counts"].items():
+                    counts[int(k)] = int(v)
+                return build_shot_class_groups(
+                    counts,
+                    many_threshold=many_threshold,
+                    medium_threshold=medium_threshold,
+                )
+            raise ValueError(f"JSON file {source!r} must contain 'class_groups' or 'class_counts'")
+        if isinstance(data, list):
+            synset_path = Path(source).parent / "synset_match.json"
+            if not synset_path.is_file():
+                raise FileNotFoundError(
+                    f"Cannot resolve sample-key list {source!r} without sibling {synset_path}"
+                )
+            with open(synset_path, encoding="utf-8") as sf:
+                synset_list = json.load(sf)
+            synset_to_idx = {str(s): i for i, s in enumerate(synset_list)}
+            counts = np.zeros(num_classes, dtype=np.int64)
+            for sample_key in data:
+                syn = str(sample_key).split("_", 1)[0]
+                if syn not in synset_to_idx:
+                    raise KeyError(f"Unknown synset {syn!r} in {source!r}")
+                counts[synset_to_idx[syn]] += 1
+            return build_shot_class_groups(
+                counts,
+                many_threshold=many_threshold,
+                medium_threshold=medium_threshold,
+            )
+        raise ValueError(f"Unsupported JSON payload type {type(data).__name__} in {source!r}")
+
+    from cam.data import make_dataset
+
+    dataset = make_dataset(dataset_str=source)
+    if not hasattr(dataset, "get_targets"):
+        raise ValueError(f"Dataset {source!r} does not implement get_targets() for shot-split grouping")
+    targets = np.asarray(dataset.get_targets(), dtype=np.int64)
+    counts = np.bincount(targets, minlength=num_classes)
+    return build_shot_class_groups(
+        counts,
+        many_threshold=many_threshold,
+        medium_threshold=medium_threshold,
+    )
+
+
+class ClassGroupTop1Accuracy(Metric):
+    """Per-class averaged Top-1 accuracy over a specified subset of class IDs (DDP-safe)."""
+
+    is_differentiable: bool = False
+    higher_is_better: Optional[bool] = True
+    full_state_update: bool = False
+
+    def __init__(self, num_classes: int, class_ids: Sequence[int], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.num_classes = int(num_classes)
+        self.class_ids = sorted(set(int(c) for c in class_ids))
+        self.add_state(
+            "per_class_correct",
+            default=torch.zeros(self.num_classes, dtype=torch.long),
+            dist_reduce_fx="sum",
+        )
+        self.add_state(
+            "per_class_total",
+            default=torch.zeros(self.num_classes, dtype=torch.long),
+            dist_reduce_fx="sum",
+        )
+
+    def update(self, preds: Tensor, target: Tensor) -> None:  # type: ignore[override]
+        pred_labels = preds.argmax(dim=-1).reshape(-1)
+        target_long = target.long().reshape(-1)
+        correct = (pred_labels == target_long).long()
+        ones = torch.ones_like(target_long, dtype=torch.long)
+        self.per_class_total.index_add_(0, target_long, ones)
+        self.per_class_correct.index_add_(0, target_long, correct)
+
+    def compute(self) -> Tensor:
+        device = self.per_class_total.device
+        if not self.class_ids:
+            return torch.tensor(0.0, device=device)
+        ids = torch.tensor(self.class_ids, dtype=torch.long, device=device)
+        totals = self.per_class_total[ids]
+        present = totals > 0
+        if not present.any():
+            return torch.tensor(0.0, device=device)
+        per_class_acc = self.per_class_correct[ids[present]].float() / totals[present].float()
+        return per_class_acc.mean()
+
+
+class ShotSplitAccuracy(Metric):
+    """Computes Overall Top-1 plus per-group Top-1 accuracy (e.g. Many / Medium / Few or Head / Tail)."""
+
+    is_differentiable: bool = False
+    higher_is_better: Optional[bool] = True
+    full_state_update: bool = False
+
+    def __init__(
+        self,
+        num_classes: int,
+        class_groups: Mapping[str, Sequence[int]],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.num_classes = int(num_classes)
+        self.class_groups = {str(name): sorted(set(int(c) for c in ids)) for name, ids in class_groups.items()}
+        self.add_state(
+            "per_class_correct",
+            default=torch.zeros(self.num_classes, dtype=torch.long),
+            dist_reduce_fx="sum",
+        )
+        self.add_state(
+            "per_class_total",
+            default=torch.zeros(self.num_classes, dtype=torch.long),
+            dist_reduce_fx="sum",
+        )
+
+    def update(self, preds: Tensor, target: Tensor) -> None:  # type: ignore[override]
+        pred_labels = preds.argmax(dim=-1).reshape(-1)
+        target_long = target.long().reshape(-1)
+        correct = (pred_labels == target_long).long()
+        ones = torch.ones_like(target_long, dtype=torch.long)
+        self.per_class_total.index_add_(0, target_long, ones)
+        self.per_class_correct.index_add_(0, target_long, correct)
+
+    def compute(self) -> Dict[str, Tensor]:
+        device = self.per_class_total.device
+        total_count = self.per_class_total.sum()
+        overall = (
+            self.per_class_correct.sum().float() / total_count.float()
+            if total_count.item() > 0
+            else torch.tensor(0.0, device=device)
+        )
+        results: Dict[str, Tensor] = {"top-1": overall}
+        for group_name, class_ids in self.class_groups.items():
+            if not class_ids:
+                results[f"{group_name}-top-1"] = torch.tensor(0.0, device=device)
+                continue
+            ids = torch.tensor(class_ids, dtype=torch.long, device=device)
+            totals = self.per_class_total[ids]
+            present = totals > 0
+            if not present.any():
+                results[f"{group_name}-top-1"] = torch.tensor(0.0, device=device)
+            else:
+                per_class_acc = self.per_class_correct[ids[present]].float() / totals[present].float()
+                results[f"{group_name}-top-1"] = per_class_acc.mean()
+        return results
+
+
+def build_shot_split_metrics(
+    num_classes: int,
+    class_groups: Mapping[str, Sequence[int]],
+) -> Dict[str, Metric]:
+    """Return scalar per-group Top-1 metrics suitable for merging into a MetricCollection."""
+    return {
+        f"{group_name}-top-1": ClassGroupTop1Accuracy(num_classes=num_classes, class_ids=class_ids)
+        for group_name, class_ids in class_groups.items()
+    }

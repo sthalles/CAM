@@ -56,10 +56,29 @@ def test_quix_dataset_string_parsing():
     assert kw_lt["index"] == "lt_train.json"
 
     cls_sk, kw_sk = _parse_dataset_str(
-        "ImageNetQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k:skew_classes=100:skew_factor=10"
+        "ImageNetQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k:skew_classes=100:skew_factor=10:skew_seed=3"
     )
     assert cls_sk.__name__ == "ImageNetQuix"
-    assert kw_sk["skew_classes"] == 100 and kw_sk["skew_factor"] == 10
+    assert kw_sk["skew_classes"] == 100 and kw_sk["skew_factor"] == 10 and kw_sk["skew_seed"] == 3
+
+
+def test_lumi_nonuniform_configs_schedulers_and_storage_lean_checkpointing():
+    """ImageNet-LT and Frequency-Skewed LUMI configs parse cleanly and avoid per-epoch checkpoint bloat."""
+    default_cfg = get_default_config()
+    for rel_path, expected_iters in (
+        ("cam/configs/train/ot_cam_vitb_in1k_lt_lumi.yaml", 400 * 113),
+        ("cam/configs/train/ot_cam_vitb_in1k_skewed_lumi.yaml", 100 * 1250),
+    ):
+        cfg = OmegaConf.merge(default_cfg, OmegaConf.load(REPO_ROOT / rel_path))
+        schedules = build_schedulers(cfg)
+        assert len(schedules) == 5
+        assert len(schedules[0].schedule) == expected_iters
+        cls_, _ = _parse_dataset_str(cfg.train.dataset_path)
+        assert cls_.__name__ == "ImageNetQuix"
+        # Ensure we never save a separate full checkpoint every single epoch
+        assert cfg.checkpointing.period > cfg.train.OFFICIAL_EPOCH_LENGTH
+        assert cfg.checkpointing.max_to_keep == 1
+        assert cfg.checkpointing.keep_every >= 20 * cfg.train.OFFICIAL_EPOCH_LENGTH
 
 
 def test_fsdp_reshard_policy_matches_sharding_strategy():

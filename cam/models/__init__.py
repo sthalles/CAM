@@ -96,6 +96,52 @@ def build_model_from_cfg(cfg, only_teacher: bool = False):
         return student, teacher, embed_dim
 
 
+def load_backbone_from_dcp_checkpoint(
+    model: nn.Module,
+    ckpt_dir: Union[str, Path],
+    *,
+    no_dist: bool = False,
+) -> None:
+    """Load an unsharded teacher backbone directly from a PyTorch DCP checkpoint directory.
+
+    Supports both full training checkpoints (`model.model_ema.backbone.*`) and standalone
+    eval teacher checkpoints (`model.backbone.*`).
+    """
+    import torch.distributed.checkpoint as dcp
+    import torch.distributed.checkpoint.filesystem as dcpfs
+
+    reader = dcpfs.FileSystemReader(ckpt_dir)
+    metadata_keys = set(reader.read_metadata().state_dict_metadata.keys())
+
+    if any(k.startswith("model.model_ema.backbone.") for k in metadata_keys):
+        inner_prefix = "model_ema.backbone."
+    elif any(k.startswith("model.backbone.") for k in metadata_keys):
+        inner_prefix = "backbone."
+    else:
+        raise RuntimeError(
+            f"Unsupported DCP checkpoint layout in {ckpt_dir}: expected 'model.model_ema.backbone.*' "
+            "or 'model.backbone.*' keys."
+        )
+
+    model_sd = model.state_dict()
+    missing = [f"model.{inner_prefix}{k}" for k in model_sd if f"model.{inner_prefix}{k}" not in metadata_keys]
+    if missing:
+        raise RuntimeError(
+            f"DCP checkpoint {ckpt_dir} is missing {len(missing)} backbone keys (e.g. {missing[:3]})"
+        )
+
+    load_targets = {f"{inner_prefix}{k}": v.clone() for k, v in model_sd.items()}
+    dcp.load(
+        {"model": load_targets},
+        storage_reader=reader,
+        planner=dcp.default_planner.DefaultLoadPlanner(allow_partial_load=True),
+        no_dist=no_dist,
+    )
+    unwrapped = {k: load_targets[f"{inner_prefix}{k}"] for k in model_sd}
+    model.load_state_dict(unwrapped, strict=True)
+    logger.info("Loaded backbone (%d tensors, prefix='model.%s') from DCP checkpoint %s", len(unwrapped), inner_prefix, ckpt_dir)
+
+
 def build_model_for_eval(
     config,
     pretrained_weights: Union[str, Path] | None,
@@ -107,26 +153,43 @@ def build_model_for_eval(
         model.init_weights()
     elif Path(pretrained_weights).is_dir():
         logger.info("PyTorch DCP checkpoint")
-        from cam.checkpointer import load_checkpoint
-        from cam.fsdp.ac_compile_parallelize import ac_compile_parallelize
+        import torch.distributed as dist
+        import torch.distributed.checkpoint.filesystem as dcpfs
 
-        moduledict = nn.ModuleDict({"backbone": model})
-        # Wrap with FSDP
-        ac_compile_parallelize(moduledict, inference_only_models=[], cfg=config)
-        # Move to CUDA
-        model.to_empty(device="cuda")
-        # Load checkpoint
-        load_checkpoint(pretrained_weights, model=moduledict, strict_loading=True)
-        shard_unsharded_model = False
+        reader = dcpfs.FileSystemReader(pretrained_weights)
+        metadata_keys = set(reader.read_metadata().state_dict_metadata.keys())
+        if any(k.startswith("model.model_ema.backbone.") for k in metadata_keys):
+            model.to_empty(device="cuda")
+            model.init_weights()
+            load_backbone_from_dcp_checkpoint(
+                model,
+                pretrained_weights,
+                no_dist=not dist.is_initialized(),
+            )
+        else:
+            from cam.checkpointer import load_checkpoint
+            from cam.fsdp.ac_compile_parallelize import ac_compile_parallelize
+
+            moduledict = nn.ModuleDict({"backbone": model})
+            # Wrap with FSDP
+            ac_compile_parallelize(moduledict, inference_only_models=[], cfg=config)
+            # Move to CUDA
+            model.to_empty(device="cuda")
+            # Load checkpoint
+            load_checkpoint(pretrained_weights, model=moduledict, strict_loading=True)
+            shard_unsharded_model = False
     else:
         logger.info("PyTorch consolidated checkpoint")
         from cam.checkpointer import init_model_from_checkpoint_for_evals
 
         # consolidated checkpoint codepath
         model.to_empty(device="cuda")
+        model.init_weights()
         init_model_from_checkpoint_for_evals(model, pretrained_weights, "teacher")
     if shard_unsharded_model:
         logger.info("Sharding model")
+        from cam.fsdp.ac_compile_parallelize import ac_compile_parallelize
+
         moduledict = nn.ModuleDict({"backbone": model})
         ac_compile_parallelize(moduledict, inference_only_models=[], cfg=config)
     model.eval()

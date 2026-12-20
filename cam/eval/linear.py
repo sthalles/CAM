@@ -19,6 +19,7 @@ import torch.backends.cudnn as cudnn
 import torch.nn as nn
 from omegaconf import MISSING
 from torch.nn.parallel import DistributedDataParallel
+from torchmetrics import MetricCollection
 
 import cam.distributed as distributed
 from cam.checkpointer import (
@@ -37,7 +38,12 @@ from cam.data.transforms import (
 )
 from cam.eval.data import create_train_dataset_dict, get_num_classes, pad_multilabel_and_collate
 from cam.eval.helpers import args_dict_to_dataclass, cli_parser, write_results
-from cam.eval.metrics import ClassificationMetricType, build_classification_metric
+from cam.eval.metrics import (
+    ClassificationMetricType,
+    build_classification_metric,
+    build_shot_split_metrics,
+    load_class_groups,
+)
 from cam.eval.setup import ModelConfig, load_model_and_context
 from cam.eval.utils import LossType, ModelWithIntermediateLayers, average_metrics, evaluate
 from cam.eval.utils import save_results as default_save_results_func
@@ -111,6 +117,7 @@ class EvalConfig:
     test_metric_types: Tuple[ClassificationMetricType, ...] = ()
     batch_size: int = 256  # batch size (per GPU)
     num_workers: int = 8
+    class_groups_source: Optional[str] = None  # optional lt_train.json, skew_metadata.json, or dataset string
 
 
 @dataclass
@@ -280,6 +287,7 @@ class Evaluator:
     metrics_file_path: str
     training_num_classes: int
     save_results_func: Optional[Callable]
+    class_groups: Optional[Dict[str, list[int]]] = None
 
     def __post_init__(self):
         self.data_loader, self.class_mapping = make_eval_data_loader(
@@ -306,6 +314,10 @@ class Evaluator:
 
         num_classes = len(self.class_mapping) if self.class_mapping is not None else self.training_num_classes
         metric = build_classification_metric(self.metric_type, num_classes=num_classes)
+        if self.class_groups is not None:
+            metric = MetricCollection(
+                {**dict(metric.items()), **build_shot_split_metrics(num_classes, self.class_groups)}
+            )
         postprocessors = {
             k: LinearPostprocessor(v, self.class_mapping) for k, v in linear_classifiers.classifiers_dict.items()
         }
@@ -322,17 +334,29 @@ class Evaluator:
 
         logger.info("")
         results_dict = {}
-        max_accuracy = 0
+        max_accuracy = -1.0
         best_classifier = ""
-        for _, (classifier_string, metric) in enumerate(results_dict_temp.items()):
-            logger.info(f"{prefixstring} -- Classifier: {classifier_string} * {metric}")
+        best_split_accuracies: Dict[str, float] = {}
+        for _, (classifier_string, metric_vals) in enumerate(results_dict_temp.items()):
+            logger.info(f"{prefixstring} -- Classifier: {classifier_string} * {metric_vals}")
             if (
-                best_classifier_on_val is None and metric["top-1"].item() > max_accuracy
+                best_classifier_on_val is None and metric_vals["top-1"].item() > max_accuracy
             ) or classifier_string == best_classifier_on_val:
-                max_accuracy = metric["top-1"].item()
+                max_accuracy = metric_vals["top-1"].item()
                 best_classifier = classifier_string
+                best_split_accuracies = {
+                    k: v.item() for k, v in metric_vals.items() if k.endswith("-top-1")
+                }
 
-        results_dict["best_classifier"] = {"name": best_classifier, "accuracy": max_accuracy}
+        results_dict["best_classifier"] = {
+            "name": best_classifier,
+            "accuracy": max_accuracy,
+            **(
+                {"split_accuracies": best_split_accuracies}
+                if best_split_accuracies
+                else {}
+            ),
+        }
 
         logger.info(f"best classifier: {results_dict['best_classifier']}")
 
@@ -373,10 +397,13 @@ class Evaluator:
                 filename_suffix=f"{self.dataset_str}{save_filename_suffix}", **accumulated_best_results
             )
 
-        results_dict = {
+        results_dict: Dict[str, Any] = {
             self.main_metric_name: 100.0 * full_results_dict["best_classifier"]["accuracy"],
             "best_classifier": full_results_dict["best_classifier"]["name"],
         }
+        for split_key, split_acc in full_results_dict["best_classifier"].get("split_accuracies", {}).items():
+            group_name = split_key.removesuffix("-top-1")
+            results_dict[f"{self.dataset_str}_{group_name}_accuracy"] = 100.0 * split_acc
         return results_dict
 
 
@@ -388,6 +415,7 @@ def make_evaluators(
     metrics_file_path: str,
     training_num_classes: int,
     save_results_func: Optional[Callable],
+    class_groups: Optional[Dict[str, list[int]]] = None,
 ):
     test_metric_types = eval_config.test_metric_types
     if len(test_metric_types) == 0:
@@ -404,6 +432,7 @@ def make_evaluators(
             metrics_file_path=metrics_file_path,
             training_num_classes=training_num_classes,
             save_results_func=save_results_func,
+            class_groups=class_groups,
         )
         for dataset_str, metric_type in zip(
             (val_dataset,) + tuple(eval_config.test_datasets),
@@ -604,6 +633,11 @@ def eval_linear_with_model(*, model: torch.nn.Module, autocast_dtype, config: Li
     if config.save_results:
         save_results_func = partial(default_save_results_func, output_dir=config.output_dir)
 
+    class_groups = (
+        load_class_groups(config.eval.class_groups_source, num_classes=training_num_classes)
+        if config.eval.class_groups_source is not None
+        else None
+    )
     metrics_file_path = os.path.join(config.output_dir, "results_eval_linear.json")
     val_evaluator, test_evaluators = make_evaluators(
         eval_config=config.eval,
@@ -613,6 +647,7 @@ def eval_linear_with_model(*, model: torch.nn.Module, autocast_dtype, config: Li
         metrics_file_path=metrics_file_path,
         training_num_classes=training_num_classes,
         save_results_func=save_results_func,
+        class_groups=class_groups,
     )
     results_dict = {}
     checkpoint_output_dirs: list = []

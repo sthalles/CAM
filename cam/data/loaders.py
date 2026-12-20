@@ -51,7 +51,7 @@ def _parse_dataset_str(dataset_str: str):
 
     for token in tokens[1:]:
         key, value = token.split("=")
-        assert key in ("root", "extra", "split", "index", "skew_classes", "skew_factor")
+        assert key in ("root", "extra", "split", "index", "subset", "skew_classes", "skew_factor", "skew_seed")
         kwargs[key] = value
 
     if name == "ImageNet":
@@ -66,6 +66,8 @@ def _parse_dataset_str(dataset_str: str):
             kwargs["skew_classes"] = int(kwargs["skew_classes"])
         if "skew_factor" in kwargs:
             kwargs["skew_factor"] = int(kwargs["skew_factor"])
+        if "skew_seed" in kwargs:
+            kwargs["skew_seed"] = int(kwargs["skew_seed"])
     elif name == "ImageNetLTQuix":
         class_ = ImageNetQuix
         split_enum = ImageNetQuix.Split[kwargs.get("split", "TRAIN")]

@@ -3,6 +3,7 @@
 # This software may be used and distributed in accordance with
 # the terms of the DINOv3 License Agreement.
 
+import csv
 import json
 import logging
 import os
@@ -11,14 +12,21 @@ from enum import Enum
 from os import PathLike
 from typing import IO, Any, Callable, Dict, List, Optional, Sequence, Union
 
-import pandas as pd
 import yaml  # type: ignore
 
 logger = logging.getLogger("cam")
 
+try:
+    import pandas as pd
+
+    HAS_PANDAS = True
+except ImportError:
+    pd = None  # type: ignore[assignment]
+    HAS_PANDAS = False
+
 
 # This type represents a list of results, e.g. baselines for an evaluation.
-Results: Any = pd.DataFrame
+Results: Any = pd.DataFrame if HAS_PANDAS else Any
 
 try:
     import openpyxl  # noqa: 401
@@ -52,30 +60,36 @@ class FileFormat(Enum):
         return supported_exts[ext]
 
 
-_INT_DTYPES = [
-    pd.Int8Dtype(),
-    pd.Int16Dtype(),
-    pd.Int32Dtype(),
-    pd.UInt8Dtype(),
-    pd.UInt16Dtype(),
-    pd.UInt32Dtype(),
-    pd.Int64Dtype(),
-]
+if HAS_PANDAS:
+    _INT_DTYPES = [
+        pd.Int8Dtype(),
+        pd.Int16Dtype(),
+        pd.Int32Dtype(),
+        pd.UInt8Dtype(),
+        pd.UInt16Dtype(),
+        pd.UInt32Dtype(),
+        pd.Int64Dtype(),
+    ]
 
-_FLOAT_DTYPES = [
-    pd.Float32Dtype(),
-    pd.Float64Dtype(),
-]
+    _FLOAT_DTYPES = [
+        pd.Float32Dtype(),
+        pd.Float64Dtype(),
+    ]
 
-_TO_STRING_DTYPES = [
-    pd.BooleanDtype(),
-]
+    _TO_STRING_DTYPES = [
+        pd.BooleanDtype(),
+    ]
 
-_VALID_DTYPES = [
-    pd.StringDtype(),
-    pd.Int64Dtype(),
-    pd.Float64Dtype(),
-]
+    _VALID_DTYPES = [
+        pd.StringDtype(),
+        pd.Int64Dtype(),
+        pd.Float64Dtype(),
+    ]
+else:
+    _INT_DTYPES = []
+    _FLOAT_DTYPES = []
+    _TO_STRING_DTYPES = []
+    _VALID_DTYPES = []
 
 
 def _map_dtypes(results: Results) -> Results:
@@ -228,6 +242,20 @@ def save_from_dict(
     results_dict: Dict[str, Union[str, int, float]],
     results_path: PathOrFileLikeObject,
 ) -> None:
+    if not HAS_PANDAS:
+        if isinstance(results_path, (str, PathLike)):
+            file_format = FileFormat.guess(results_path)
+            if file_format == FileFormat.CSV:
+                with open(results_path, "w", newline="", encoding="utf-8") as f:
+                    writer = csv.DictWriter(f, fieldnames=list(results_dict.keys()))
+                    writer.writeheader()
+                    writer.writerow(results_dict)
+                return
+            if file_format == FileFormat.JSON_LINES:
+                with open(results_path, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(results_dict, separators=(",", ":")) + "\n")
+                return
+        raise ImportError("pandas is required for non-CSV/JSONL results serialization")
     results = make(results_dict)
     save(results, results_path)
 
