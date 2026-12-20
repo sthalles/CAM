@@ -8,8 +8,9 @@ dist/
 
 # **/notebooks
 
-# Ignore shell scripts
+# Ignore shell scripts (except tracked LUMI scripts)
 *.sh
+!scripts/lumi/*.sh
 
 # Ignore swap files
 *.swp
