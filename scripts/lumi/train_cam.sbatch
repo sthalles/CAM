@@ -1,14 +1,16 @@
 #!/bin/bash
-# Production multi-node OT-CAM training launcher on LUMI standard-g (4 nodes x 8 GCDs = 32 GPUs, global BS=1024).
+# Production multi-node OT-CAM training launcher on LUMI standard-g / small-g.
+# Supports 16 GPUs (--nodes=2) or 32 GPUs (--nodes=4).
 # Usage:
-#   sbatch scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_HYDRA_OPTS...]
+#   sbatch --partition=standard-g --nodes=4 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_OPTS...]
+#   sbatch --partition=small-g --nodes=2 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=64
 #SBATCH --account=project_465003462
 #SBATCH --partition=standard-g
 #SBATCH --nodes=4
 #SBATCH --gpus-per-node=8
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=56
-#SBATCH --mem=0
+#SBATCH --mem=480G
 #SBATCH --time=24:00:00
 #SBATCH --job-name=ot-cam
 #SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out
@@ -38,6 +40,8 @@ export SINGULARITYENV_OMP_NUM_THREADS=1
 export SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3
 export SINGULARITYENV_MIOPEN_USER_DB_PATH="/tmp/miopen-$USER-$SLURM_JOB_ID"
 export SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR="/tmp/miopen-$USER-$SLURM_JOB_ID"
+
+echo "=== Training: $RUN_NAME | Nodes=$SLURM_NNODES ($((SLURM_NNODES * 8)) GPUs) | Config=$CONFIG_FILE | Out=$OUT ==="
 
 srun --ntasks-per-node=1 --cpus-per-task=56 --gpus-per-node=8 bash -c "
   mkdir -p '/tmp/miopen-$USER-$SLURM_JOB_ID'
