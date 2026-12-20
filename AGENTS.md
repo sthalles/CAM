@@ -16,4 +16,4 @@ Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agent
 
 ## Cluster & Workflow Notes
 
-- Remote LUMI runs and deployment follow a git-only workflow; see `docs/LUMI.md`.
+- LUMI cluster (git-only deploy, `cam-env.sqsh` container, `dev-g`/`small-g`/`standard-g` allocations, `quixdata` datasets, operational gotchas): see `docs/LUMI.md`.

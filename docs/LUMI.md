@@ -44,12 +44,17 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
 ## 3. Git-Only Remote Workflow
 
 1. Edit and commit locally (e.g., on branch `feat/ot-cam`).
-2. Push to LUMI (or GitHub + `git pull` on LUMI):
+2. Push to LUMI using the configured `lumi` remote (backed by `Host lumi` in `~/.ssh/config`):
    ```bash
-   GIT_SSH_COMMAND="ssh -S ~/.ssh/lumi-ctrl -o BatchMode=yes" \
-     git push ssh://silvatha@lumi.csc.fi/project/project_465003462/thalles/CAM feat/ot-cam:refs/heads/feat/ot-cam
+   GIT_TERMINAL_PROMPT=0 git push lumi feat/ot-cam
    ```
-3. Run unit tests or submit SLURM GPU jobs on LUMI—never run training on login nodes (`uan*`).
+3. Run unit tests (`ssh lumi 'cd /project/project_465003462/thalles/CAM && bash scripts/lumi/run_tests.sh'`) or submit SLURM GPU jobs—never run training on login nodes (`uan*`).
+
+### Operational Gotchas
+- Always wrap non-interactive remote SSH checks with `timeout 15` so a dropped socket never hangs a session.
+- Avoid recursive `find` or `grep -r` across shared Lustre `/project` or `/scratch` directories (use targeted `ls`).
+- Strictly read-only outside `/project/project_465003462/thalles/` and `/scratch/project_465003462/thalles/`.
+- For 1-epoch `dev-g` smoke runs, always pair `optim.epochs=1` with `optim.warmup_epochs=0` and `teacher.warmup_teacher_temp_epochs=1`.
 
 ---
 

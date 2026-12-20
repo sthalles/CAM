@@ -1,0 +1,15 @@
+# Coding Standards
+
+Judgement-based standards enforced during `/code-review`. Mechanical lint/test checks live in `pyproject.toml`, `cam/tests/`, and CI.
+
+## Core Method Invariants
+
+- **Preserve Partitioned Sinkhorn-Knopp Loss**: Changes to memory routing or eviction must leave the multi-task (`num_tasks`) random-partitioned Sinkhorn-Knopp student–teacher loss untouched to prevent mode collapse (see `docs/adr/0003-dustbin-uot-memory-routing.md`).
+- **Keep code, glossary, and ADRs 1-to-1**: Use canonical terms from `GLOSSARY.md` (avoid deprecated synonyms like "Content-Addressable Memory" or "Semantic Razor"). Do not introduce dead projection-head parameters or inactive eviction modules.
+- **Meta-init & FSDP buffer safety**: Register memory counters, pointers, and label buffers as floating-point tensors so `train.py`'s `NaN` meta-init check never overflows, and broadcast every mutable memory buffer from Rank 0.
+- **Sync `train.py` source snapshots**: Whenever adding or removing modules under `cam/layers/` or `cam/loss/`, verify `train.py`'s startup `shutil.copyfile` list stays consistent.
+
+## Cluster & Data Safety
+
+- **Git-only remote deployment**: Never sync code to LUMI with ad-hoc file copies; commit locally, push to the `lumi` git remote, and run unit tests before submitting SLURM jobs.
+- **Strict LUMI write boundaries**: Write code only under `/project/project_465003462/thalles/CAM` and outputs/checkpoints/logs only under `/scratch/project_465003462/thalles/CAM`. Never edit or delete files belonging to other cluster users.

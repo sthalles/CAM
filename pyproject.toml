@@ -1,7 +1,7 @@
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 ignore_missing_imports = true
-files = "dinov3"
+files = "cam"
 exclude = '''(?x)(
   ^cam/tests/([^/]+/)*test_.*\.py$  # Unit tests
 )'''
@@ -35,7 +35,7 @@ notes = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 ignore = ["E203", "E501"]

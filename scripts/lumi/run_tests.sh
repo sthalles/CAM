@@ -15,4 +15,4 @@ export SINGULARITYENV_PYTHONPATH="$CODE:/user-software/lib/python3.12/site-packa
 singularity exec \
   -B "$OVERLAY:/user-software:image-src=/" \
   -B /project/project_465003462,/scratch/project_465003462 \
-  "$SIF" bash -c "cd '$CODE' && python cam/tests/test_ot_cam.py"
+  "$SIF" bash -c "cd '$CODE' && python -m pytest -q cam/tests/"

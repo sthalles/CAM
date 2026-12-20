@@ -1,3 +1,5 @@
+> **Note (Active ICML Revision):** This README reflects an earlier pre-OT-CAM draft and will be rewritten in Ticket 10. For current canonical terminology, architecture decisions, and LUMI cluster usage, see [GLOSSARY.md](./GLOSSARY.md), [docs/adr/](./docs/adr/), and [docs/LUMI.md](./docs/LUMI.md).
+
 # CAM: Content-Addressable Memory for Self-Supervised Learning
 
 This repository implements **CAM (Content-Addressable Memory)** on top of the Vision Transformer (ViT) architecture. CAM solves the "dead slot" and memory collapse problems in traditional FIFO queues used by contrastive and self-supervised learning methods (like MoCo, DINO, iBOT).
