@@ -59,9 +59,12 @@ srun --ntasks-per-node=1 --cpus-per-task=56 --gpus-per-node=8 bash -c "
         --output-dir '$OUT' \
         --no-resume \
         optim.epochs=1 \
-        train.OFFICIAL_EPOCH_LENGTH=20 \
+        optim.warmup_epochs=0 \
+        optim.freeze_last_layer_epochs=0 \
+        teacher.warmup_teacher_temp_epochs=1 \
+        train.OFFICIAL_EPOCH_LENGTH=10 \
         train.batch_size_per_gpu=32 \
-        checkpointing.period=20 \
+        checkpointing.period=10 \
         evaluation.eval_period_iterations=0 \
         global_memory.target_update_size=256 \
         local_memory.target_update_size=256
