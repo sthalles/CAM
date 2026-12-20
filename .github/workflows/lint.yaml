@@ -16,7 +16,7 @@ jobs:
       - name: Install lint and CPU test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install ruff mypy pytest omegaconf
+          pip install ruff mypy pytest omegaconf termcolor psutil ftfy regex scipy scikit-learn submitit torchmetrics
           pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
       - name: Ruff lint
         run: ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/tests/
