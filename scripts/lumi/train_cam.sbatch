@@ -1,0 +1,61 @@
+#!/bin/bash
+# Production multi-node OT-CAM training launcher on LUMI standard-g (4 nodes x 8 GCDs = 32 GPUs, global BS=1024).
+# Usage:
+#   sbatch scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_HYDRA_OPTS...]
+#SBATCH --account=project_465003462
+#SBATCH --partition=standard-g
+#SBATCH --nodes=4
+#SBATCH --gpus-per-node=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=56
+#SBATCH --mem=0
+#SBATCH --time=24:00:00
+#SBATCH --job-name=ot-cam
+#SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out
+
+set -euo pipefail
+
+RUN_NAME=${1:?usage: sbatch train_cam.sbatch RUN_NAME CONFIG_YAML [EXTRA_OPTS...]}
+CONFIG_FILE=${2:?usage: sbatch train_cam.sbatch RUN_NAME CONFIG_YAML [EXTRA_OPTS...]}
+shift 2
+
+module purge >/dev/null 2>&1 || true
+module load Local-LAIF lumi-aif-singularity-bindings/1.0.1 >/dev/null 2>&1
+
+SIF=/appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-torch-u24r72f21m50t211-20261028_090706.sif
+PROJECT_ROOT=/project/project_465003462/thalles
+CODE="$PROJECT_ROOT/CAM"
+OVERLAY="$PROJECT_ROOT/cam-env.sqsh"
+OUT="/scratch/project_465003462/thalles/CAM/$RUN_NAME"
+
+mkdir -p "$OUT"
+
+MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
+MASTER_PORT=$((29500 + (SLURM_JOB_ID % 1000)))
+
+export SINGULARITYENV_PYTHONPATH="$CODE:/user-software/lib/python3.12/site-packages"
+export SINGULARITYENV_OMP_NUM_THREADS=1
+export SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3
+export SINGULARITYENV_MIOPEN_USER_DB_PATH="/tmp/miopen-$USER-$SLURM_JOB_ID"
+export SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR="/tmp/miopen-$USER-$SLURM_JOB_ID"
+
+srun --ntasks-per-node=1 --cpus-per-task=56 --gpus-per-node=8 bash -c "
+  mkdir -p '/tmp/miopen-$USER-$SLURM_JOB_ID'
+  singularity exec \
+    -B '$OVERLAY:/user-software:image-src=/' \
+    -B /project/project_465003462,/scratch/project_465003462 \
+    '$SIF' bash -c \"
+      cd '$CODE' && \
+      python -m torch.distributed.run \
+        --nnodes=\$SLURM_NNODES \
+        --nproc_per_node=8 \
+        --node_rank=\$SLURM_NODEID \
+        --rdzv_id=$SLURM_JOB_ID \
+        --rdzv_backend=c10d \
+        --rdzv_endpoint=${MASTER_ADDR}:${MASTER_PORT} \
+        -m cam.train.train \
+        --config-file '$CONFIG_FILE' \
+        --output-dir '$OUT' \
+        $*
+    \"
+"

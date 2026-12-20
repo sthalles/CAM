@@ -1,0 +1,235 @@
+"""Unit tests for Complexity-Adaptive Memory (OT-CAM): Dustbin UOT & OT-Load Clock Eviction."""
+
+import math
+import sys
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from cam.layers.cam_head import CAMHead
+from cam.layers.memory import Memory
+
+
+def _make_memory(**overrides) -> Memory:
+    defaults = dict(
+        K=256,
+        partition_size=64,
+        out_dim=32,
+        num_tasks=4,
+        threshold_initial=0.75,
+        routing_mode="dustbin_uot",
+        eviction_mode="clock",
+        refinement_ratio=0.30,
+        refinement_momentum=0.90,
+        target_update_size=32,
+        ot_eps=0.05,
+        ot_reg_m=0.5,
+        ot_iters=5,
+        ot_topk=16,
+        ot_slot_capacity=4.0,
+        max_age_multiplier=4.0,
+        clock_hit_threshold=0.25,
+    )
+    defaults.update(overrides)
+    mem = Memory(**defaults)
+    mem.init_weights()
+    return mem
+
+
+def test_nan_meta_init_clean():
+    """Simulates train.py filling all float buffers with NaN before init_weights()."""
+    mem = _make_memory()
+    mem._apply(
+        lambda t: torch.full_like(
+            t,
+            fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1)),
+        ),
+        recurse=True,
+    )
+    mem.init_weights()
+    for name, buf in mem.named_buffers():
+        if buf.dtype.is_floating_point:
+            assert not torch.isnan(buf).any(), f"Buffer {name} still contains NaN after init_weights()"
+
+
+def test_dustbin_uot_anti_black_hole_capacity():
+    """Verify upper-capacity dual potentials cap slot load even when 32 clones hit 1 prototype."""
+    torch.manual_seed(0)
+    mem = _make_memory(K=128, out_dim=32, ot_slot_capacity=4.0, ot_reg_m=0.0, ot_iters=10, threshold_initial=0.70)
+    # Place one orthogonal anchor at slot 0; make all other slots orthogonal in subspace
+    anchor = torch.zeros(32)
+    anchor[0] = 1.0
+    other = torch.randn(32, 127)
+    other[0, :] = 0.0
+    other = F.normalize(other, dim=0)
+    mem.queue[:, 0] = anchor
+    mem.queue[:, 1:] = other
+
+    # 32 identical copies of anchor query slot 0
+    clones = anchor.unsqueeze(0).repeat(32, 1)
+    unique_slots, slot_mass, _, q_dustbin = mem.solve_dustbin_uot(clones)
+
+    slot0_pos = (unique_slots == 0).nonzero(as_tuple=False)
+    assert slot0_pos.numel() == 1
+    mass_slot0 = slot_mass[slot0_pos.item()].item()
+    # Hard inequality projection (ot_reg_m=0.0 -> gamma=1.0) must enforce w_0 <= c_max (with tiny tol)
+    assert mass_slot0 <= 4.15, f"Slot 0 absorbed {mass_slot0:.2f} > capacity 4.0 (black hole!)"
+    assert q_dustbin.min().item() >= 0.0 and q_dustbin.max().item() <= 1.0
+
+
+def test_dustbin_uot_complexity_adaptive_elastic_routing():
+    """Redundant head cluster refines elastically (>15%!); novel tail vectors route to dustbin."""
+    torch.manual_seed(42)
+    mem = _make_memory(
+        K=128,
+        out_dim=64,
+        threshold_initial=0.70,
+        ot_slot_capacity=8.0,
+        ot_eps=0.03,
+        ot_iters=6,
+        adapt_dustbin=False,
+    )
+    # Seed 8 distinct orthonormal head prototypes in slots 0..7, noise in 8..127 (orthogonal to dims 0..15)
+    head_protos = torch.eye(64)[:8]  # [8, 64]
+    mem.queue[:, :8] = head_protos.T
+    bg = torch.randn(64, 120)
+    bg[:16, :] = 0.0
+    mem.queue[:, 8:] = F.normalize(bg, dim=0)
+
+    # Batch of 40 queries: 32 redundant views near head_protos (80%!), 8 novel orthogonal tail views (dims 8..15)
+    head_queries = []
+    for c in range(8):
+        noise = torch.randn(4, 64) * 0.05
+        q = F.normalize(head_protos[c].unsqueeze(0) + noise, dim=1)
+        head_queries.append(q)
+    head_queries = torch.cat(head_queries, dim=0)  # [32, 64]
+    tail_queries = torch.eye(64)[8:16]  # [8, 64] orthogonal to entire memory!
+    batch = torch.cat([head_queries, tail_queries], dim=0)
+
+    _, _, _, q_dustbin = mem.solve_dustbin_uot(batch)
+    # Head views should refine (low insertion prob); tail views should insert (high insertion prob)
+    assert q_dustbin[:32].mean().item() < 0.15, f"Expected head views to refine, got q_dustbin={q_dustbin[:32].mean():.3f}"
+    assert q_dustbin[32:].mean().item() > 0.85, f"Expected tail views to insert, got q_dustbin={q_dustbin[32:].mean():.3f}"
+
+    # Elastic compression must exceed the old hard 15% cap!
+    insert_mask = mem._route_and_refine(batch)
+    refined_frac = (~insert_mask).float().mean().item()
+    assert refined_frac >= 0.70, f"Expected elastic refinement >= 70% on 80%-redundant batch, got {refined_frac:.2%}"
+
+
+def test_transport_weighted_centroid_refinement():
+    """Multiple queries hitting the same slot move the prototype toward their normalized centroid."""
+    mem = _make_memory(K=32, out_dim=4, threshold_initial=0.50, refinement_momentum=0.5, adapt_dustbin=False)
+    mem.queue.zero_()
+    # Slot 0 = [1, 0, 0, 0]; all other slots = [-1, 0, 0, 0]
+    mem.queue[:, 0] = torch.tensor([1.0, 0.0, 0.0, 0.0])
+    mem.queue[:, 1:] = torch.tensor([-1.0, 0.0, 0.0, 0.0]).unsqueeze(1)
+
+    # Two symmetric queries tilted along +y and -y (and both tilted along +z):
+    # Their centroid has y=0, z>0! Last-write-wins would wrongly leave y!=0.
+    q1 = F.normalize(torch.tensor([0.9, 0.3, 0.3, 0.0]), dim=0)
+    q2 = F.normalize(torch.tensor([0.9, -0.3, 0.3, 0.0]), dim=0)
+    batch = torch.stack([q1, q2], dim=0)
+
+    mem._route_and_refine(batch)
+    updated_proto = mem.queue[:, 0]
+    assert abs(updated_proto.norm().item() - 1.0) < 1e-5
+    assert abs(updated_proto[1].item()) < 1e-4, f"Expected symmetric y-cancellation in centroid, got y={updated_proto[1].item()}"
+    assert updated_proto[2].item() > 0.05, f"Expected prototype to move toward +z centroid, got z={updated_proto[2].item()}"
+
+
+def test_clock_eviction_second_chance_and_staleness_cap():
+    """Active slots get a second chance; expired slots hit Staleness Cap and evict immediately."""
+    mem = _make_memory(K=10, partition_size=4, out_dim=8, target_update_size=2, max_age_multiplier=2.0)
+    # nominal_turnover = 5.0 -> max_age = 10.0
+    mem.queue_ptr.fill_(0.0)
+    mem.queue_age.fill_(2.0)
+    mem.queue_second_chance.zero_()
+
+    # Protect slot 0 (young, second_chance=1) and expire slot 1 (old >= max_age, second_chance=1)
+    mem.queue_second_chance[0] = 1.0
+    mem.queue_age[0] = 3.0
+    mem.queue_second_chance[1] = 1.0
+    mem.queue_age[1] = 12.0  # >= max_age=10.0 -> must evict!
+
+    saved_proto_0 = mem.queue[:, 0].clone()
+    new_keys = F.normalize(torch.randn(2, 8), dim=1)
+    mem.update_queue(new_keys)
+
+    # Slot 0 must survive with second_chance cleared; slots 1 and 2 must be evicted
+    assert torch.allclose(mem.queue[:, 0], saved_proto_0), "Protected young slot 0 should survive via Clock second chance"
+    assert mem.queue_second_chance[0].item() == 0.0, "Second-chance bit should be cleared after protection"
+    assert mem.last_second_chances_granted.item() == 1.0
+    assert mem.last_staleness_evictions.item() == 1.0
+    assert mem.queue_age[1].item() == 1.0  # reset to 0 then ticked +1
+    assert mem.queue_age[2].item() == 1.0
+    assert int(mem.queue_ptr.item()) == 3
+
+
+def test_clock_eviction_unique_victims_across_two_passes():
+    """When nearly all slots are protected, Clock eviction wraps cleanly with unique victims."""
+    mem = _make_memory(K=8, partition_size=4, out_dim=8, target_update_size=4, max_age_multiplier=4.0)
+    mem.queue_second_chance.fill_(1.0)
+    mem.queue_second_chance[0] = 0.0  # only slot 0 initially unprotected
+    mem.queue_age.fill_(1.0)
+
+    new_keys = F.normalize(torch.randn(6, 8), dim=1)
+    mem.update_queue(new_keys)
+
+    # Exactly 6 unique slots should have been reset (age == 1.0 after tick) while 2 kept age == 2.0
+    reset_count = int((mem.queue_age == 1.0).sum().item())
+    kept_count = int((mem.queue_age == 2.0).sum().item())
+    assert reset_count == 6 and kept_count == 2, f"Expected 6 reset & 2 kept, got {reset_count} / {kept_count}"
+
+
+def test_passive_fifo_baseline_and_forward_gradients():
+    """Verify Passive FIFO mode and Partitioned Sinkhorn-Knopp Loss gradients end-to-end."""
+    mem = _make_memory(K=64, partition_size=16, out_dim=16, num_tasks=4, routing_mode="fifo", refinement_ratio=0.0)
+    student = F.normalize(torch.randn(2, 8, 16), dim=-1).requires_grad_(True)
+    teacher = F.normalize(torch.randn(2, 8, 16), dim=-1)
+    labels = torch.arange(8, dtype=torch.long)
+
+    s_list, t_list = mem.forward_global(student, teacher, student_temp=0.1, teacher_temp=0.07, update_memory=True, true_labels=labels)
+    assert len(s_list) == 4 and len(t_list) == 4
+    assert s_list[0].shape == (2, 8, 16)
+    assert t_list[0].shape == (2, 8, 16)
+    assert torch.allclose(t_list[0].sum(dim=-1), torch.ones(2, 8), atol=1e-4)
+    assert mem.last_count_refined.item() == 0.0
+    assert mem.last_count_inserted.item() == 8.0
+
+    # Gradient flow through Partitioned Sinkhorn-Knopp Loss
+    loss = sum(-(t * F.log_softmax(s / 0.1, dim=-1)).sum(dim=-1).mean() for s, t in zip(s_list, t_list))
+    loss.backward()
+    assert student.grad is not None and not torch.isnan(student.grad).any()
+
+
+def test_cam_head_no_dead_last_layer():
+    """CAMHead must not instantiate dead 67M last_layer prototype weights."""
+    head = CAMHead(in_dim=768, out_dim=65536, hidden_dim=2048, bottleneck_dim=256, nlayers=3)
+    assert not hasattr(head, "last_layer"), "Dead last_layer should be removed from CAMHead"
+    x = torch.randn(4, 768)
+    out = head(x)
+    assert out.shape == (4, 256)
+    assert torch.allclose(out.norm(dim=-1), torch.ones(4), atol=1e-5)
+
+
+if __name__ == "__main__":
+    tests = [
+        test_nan_meta_init_clean,
+        test_dustbin_uot_anti_black_hole_capacity,
+        test_dustbin_uot_complexity_adaptive_elastic_routing,
+        test_transport_weighted_centroid_refinement,
+        test_clock_eviction_second_chance_and_staleness_cap,
+        test_clock_eviction_unique_victims_across_two_passes,
+        test_passive_fifo_baseline_and_forward_gradients,
+        test_cam_head_no_dead_last_layer,
+    ]
+    for fn in tests:
+        fn()
+        print(f"PASS: {fn.__name__}")
+    print(f"All {len(tests)} OT-CAM tests passed!")

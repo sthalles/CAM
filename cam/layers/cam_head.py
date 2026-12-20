@@ -9,10 +9,16 @@ from torch.nn.init import trunc_normal_
 
 
 class CAMHead(nn.Module):
+    """Projection MLP outputting L2-normalized embeddings for non-parametric CAM banks.
+
+    Prototype weights live in the external Complexity-Adaptive Memory banks rather than
+    a learnable linear classification layer, avoiding 67M unused last_layer parameters.
+    """
+
     def __init__(
         self,
         in_dim,
-        out_dim,
+        out_dim=None,
         use_bn=False,
         nlayers=3,
         hidden_dim=2048,
@@ -20,6 +26,7 @@ class CAMHead(nn.Module):
         mlp_bias=True,
     ):
         super().__init__()
+        del out_dim  # Retained for config/call-site compatibility; prototypes live in Memory.
         nlayers = max(nlayers, 1)
         self.mlp = _build_mlp(
             nlayers,
@@ -29,7 +36,6 @@ class CAMHead(nn.Module):
             use_bn=use_bn,
             bias=mlp_bias,
         )
-        self.last_layer = nn.Linear(bottleneck_dim, out_dim, bias=False)
 
     def init_weights(self) -> None:
         self.apply(self._init_weights)
@@ -41,6 +47,7 @@ class CAMHead(nn.Module):
                 nn.init.constant_(m.bias, 0)
 
     def forward(self, x, no_last_layer=False, only_last_layer=False):
+        del no_last_layer, only_last_layer
         x = self.mlp(x)
         eps = 1e-6 if x.dtype == torch.float16 else 1e-12
         x = nn.functional.normalize(x, dim=-1, p=2, eps=eps)
@@ -50,15 +57,14 @@ class CAMHead(nn.Module):
 def _build_mlp(nlayers, in_dim, bottleneck_dim, hidden_dim=None, use_bn=False, bias=True):
     if nlayers == 1:
         return nn.Linear(in_dim, bottleneck_dim, bias=bias)
-    else:
-        layers = [nn.Linear(in_dim, hidden_dim, bias=bias)]
+    layers = [nn.Linear(in_dim, hidden_dim, bias=bias)]
+    if use_bn:
+        layers.append(nn.BatchNorm1d(hidden_dim))
+    layers.append(nn.GELU())
+    for _ in range(nlayers - 2):
+        layers.append(nn.Linear(hidden_dim, hidden_dim, bias=bias))
         if use_bn:
             layers.append(nn.BatchNorm1d(hidden_dim))
         layers.append(nn.GELU())
-        for _ in range(nlayers - 2):
-            layers.append(nn.Linear(hidden_dim, hidden_dim, bias=bias))
-            if use_bn:
-                layers.append(nn.BatchNorm1d(hidden_dim))
-            layers.append(nn.GELU())
-        layers.append(nn.Linear(hidden_dim, bottleneck_dim, bias=bias))
-        return nn.Sequential(*layers)
+    layers.append(nn.Linear(hidden_dim, bottleneck_dim, bias=bias))
+    return nn.Sequential(*layers)

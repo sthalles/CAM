@@ -461,9 +461,6 @@ def do_train(cfg, model, resume=False):
         shutil.copyfile("cam/layers/base.py", os.path.join(
             cfg.train.output_dir, "base.py")
         )
-        shutil.copyfile("cam/layers/density.py", os.path.join(
-            cfg.train.output_dir, "density_based.py")
-        )
         shutil.copyfile("cam/layers/cam_head.py", os.path.join(
             cfg.train.output_dir, "cam_head.py")
         )
@@ -641,6 +638,8 @@ def do_train(cfg, model, resume=False):
             save_buffer(model.class_memory.queue_label, "global_queue_label.npy")
             save_buffer(model.class_memory.queue_age, "global_memory_age.npy")
             save_buffer(model.class_memory.queue_last_hit_age, "global_memory_last_hit_age.npy")
+            save_buffer(model.class_memory.queue_second_chance, "global_memory_second_chance.npy")
+            save_buffer(model.class_memory.dustbin_threshold, "global_memory_dustbin_threshold.npy")
             logger.info(f"Saved Global Memory buffers to {cfg.train.output_dir}")
 
             # 2. Local (Patch) Memory
@@ -648,6 +647,8 @@ def do_train(cfg, model, resume=False):
             save_buffer(model.patch_memory.queue_usage, "local_memory_usage.npy")
             save_buffer(model.patch_memory.queue_age, "local_memory_age.npy")
             save_buffer(model.patch_memory.queue_last_hit_age, "local_memory_last_hit_age.npy")
+            save_buffer(model.patch_memory.queue_second_chance, "local_memory_second_chance.npy")
+            save_buffer(model.patch_memory.dustbin_threshold, "local_memory_dustbin_threshold.npy")
             logger.info(f"Saved Local Memory buffers to {cfg.train.output_dir}")
 
         except Exception as e:

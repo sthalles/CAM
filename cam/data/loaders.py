@@ -10,7 +10,7 @@ from typing import Any, Callable, List, Optional, TypeVar
 import torch
 from torch.utils.data import Sampler
 
-from .datasets import ADE20K, CocoCaptions, ImageNet, ImageNet22k, NYU
+from .datasets import ADE20K, CocoCaptions, ImageNet, ImageNet22k, ImageNetQuix, NYU
 from .samplers import EpochSampler, InfiniteSampler, ShardedInfiniteSampler
 
 logger = logging.getLogger("cam")
@@ -51,13 +51,26 @@ def _parse_dataset_str(dataset_str: str):
 
     for token in tokens[1:]:
         key, value = token.split("=")
-        assert key in ("root", "extra", "split")
+        assert key in ("root", "extra", "split", "index", "skew_classes", "skew_factor")
         kwargs[key] = value
 
     if name == "ImageNet":
         class_ = ImageNet
         if "split" in kwargs:
             kwargs["split"] = ImageNet.Split[kwargs["split"]]
+    elif name == "ImageNetQuix":
+        class_ = ImageNetQuix
+        if "split" in kwargs:
+            kwargs["split"] = ImageNetQuix.Split[kwargs["split"]]
+        if "skew_classes" in kwargs:
+            kwargs["skew_classes"] = int(kwargs["skew_classes"])
+        if "skew_factor" in kwargs:
+            kwargs["skew_factor"] = int(kwargs["skew_factor"])
+    elif name == "ImageNetLTQuix":
+        class_ = ImageNetQuix
+        split_enum = ImageNetQuix.Split[kwargs.get("split", "TRAIN")]
+        kwargs["split"] = split_enum
+        kwargs.setdefault("index", "lt_train.json" if split_enum == ImageNetQuix.Split.TRAIN else "lt_val.json")
     elif name == "ImageNet22k":
         class_ = ImageNet22k
     elif name == "ADE20K":

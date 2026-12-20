@@ -63,60 +63,60 @@ class CAMMetaArch(nn.Module):
         self.embed_dim = embed_dim  # D
         self.dino_out_dim = cfg.dino.head_n_prototypes
 
+        gm = cfg.global_memory
         self.class_memory = Memory(
-                K=cfg.global_memory.memory_size,
-                partition_size=cfg.global_memory.partition_size,
-                num_tasks=cfg.global_memory.num_tasks,
-                out_dim=cfg.global_memory.head_bottleneck_dim,
-
-                # 1. CLOCK SPEED
-                target_update_size=cfg.global_memory.target_update_size,
-
-                # 2. THE POLICY (Pure LFU/LRU)
-                priority_ratio=cfg.global_memory.priority_ratio,
-                usage_decay=cfg.global_memory.usage_decay,
-                
-                # 3. REFINEMENT (Keep low to prevent Black Hole)
-                refinement_ratio=cfg.global_memory.refinement_ratio,
-                refinement_momentum=cfg.global_memory.refinement_momentum,
-
-                # 4. THE GATEKEEPER
-                threshold_initial=cfg.global_memory.threshold_initial,
-                threshold_min=cfg.global_memory.threshold_initial - 0.2,
-                threshold_max=0.99,
-                refinement_update=cfg.global_memory.refinement_update,
-                dedup_threshold=cfg.global_memory.dedup_threshold,
-                grace_period_ratio=cfg.global_memory.grace_period_ratio,
-                k_winners=cfg.global_memory.k_winners
+                K=gm.memory_size,
+                partition_size=gm.partition_size,
+                num_tasks=gm.num_tasks,
+                out_dim=gm.head_bottleneck_dim,
+                target_update_size=gm.target_update_size,
+                routing_mode=gm.get("routing_mode", "dustbin_uot"),
+                eviction_mode=gm.get("eviction_mode", "clock"),
+                refinement_ratio=gm.refinement_ratio,
+                refinement_momentum=gm.refinement_momentum,
+                threshold_initial=gm.threshold_initial,
+                threshold_min=gm.get("threshold_min", 0.0),
+                threshold_max=gm.get("threshold_max", 0.99),
+                adapt_dustbin=gm.get("adapt_dustbin", gm.get("refinement_update", True)),
+                ot_eps=gm.get("ot_eps", 0.05),
+                ot_reg_m=gm.get("ot_reg_m", 0.5),
+                ot_iters=gm.get("ot_iters", 5),
+                ot_topk=gm.get("ot_topk", 16),
+                ot_slot_capacity=gm.get("ot_slot_capacity", 4.0),
+                max_age_multiplier=gm.get("max_age_multiplier", 4.0),
+                clock_hit_threshold=gm.get("clock_hit_threshold", 0.25),
+                apply_centroid_refinement=gm.get("apply_centroid_refinement", True),
+                skip_refined_insertion=gm.get("skip_refined_insertion", True),
+                refinement_update=gm.get("refinement_update", True),
+                k_winners=gm.get("k_winners", 5),
             )
 
-        # --- LOCAL MEMORY (LFU) ---
-        # Goal: High turnover, but keep "sticky" local context features.
+        lm = cfg.local_memory
         self.patch_memory = Memory(
-                K=cfg.local_memory.memory_size,
-                partition_size=cfg.local_memory.partition_size,
-                num_tasks=cfg.local_memory.num_tasks,
-                out_dim=cfg.local_memory.head_bottleneck_dim,
-
-                # 1. CLOCK SPEED
-                target_update_size=cfg.local_memory.target_update_size,
-
-                # 2. THE POLICY (Pure LFU)
-                priority_ratio=cfg.local_memory.priority_ratio,
-                usage_decay=cfg.local_memory.usage_decay,
-
-                # 3. REFINEMENT
-                refinement_ratio=cfg.local_memory.refinement_ratio,
-                refinement_momentum=cfg.local_memory.refinement_momentum,
-
-                # 4. THE GATEKEEPER
-                threshold_initial=cfg.local_memory.threshold_initial,
-                threshold_min=cfg.local_memory.threshold_initial - 0.2,
-                threshold_max=0.99,
-                refinement_update=cfg.local_memory.refinement_update,
-                dedup_threshold=cfg.local_memory.dedup_threshold,
-                grace_period_ratio=cfg.local_memory.grace_period_ratio,
-                k_winners=cfg.local_memory.k_winners
+                K=lm.memory_size,
+                partition_size=lm.partition_size,
+                num_tasks=lm.num_tasks,
+                out_dim=lm.head_bottleneck_dim,
+                target_update_size=lm.target_update_size,
+                routing_mode=lm.get("routing_mode", "dustbin_uot"),
+                eviction_mode=lm.get("eviction_mode", "clock"),
+                refinement_ratio=lm.refinement_ratio,
+                refinement_momentum=lm.refinement_momentum,
+                threshold_initial=lm.threshold_initial,
+                threshold_min=lm.get("threshold_min", 0.0),
+                threshold_max=lm.get("threshold_max", 0.99),
+                adapt_dustbin=lm.get("adapt_dustbin", lm.get("refinement_update", True)),
+                ot_eps=lm.get("ot_eps", 0.05),
+                ot_reg_m=lm.get("ot_reg_m", 0.5),
+                ot_iters=lm.get("ot_iters", 5),
+                ot_topk=lm.get("ot_topk", 16),
+                ot_slot_capacity=lm.get("ot_slot_capacity", 4.0),
+                max_age_multiplier=lm.get("max_age_multiplier", 3.0),
+                clock_hit_threshold=lm.get("clock_hit_threshold", 0.25),
+                apply_centroid_refinement=lm.get("apply_centroid_refinement", True),
+                skip_refined_insertion=lm.get("skip_refined_insertion", True),
+                refinement_update=lm.get("refinement_update", True),
+                k_winners=lm.get("k_winners", 5),
             )
 
         logger.info("OPTIONS -- DINO")
