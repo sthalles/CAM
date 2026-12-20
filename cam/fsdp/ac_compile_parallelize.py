@@ -5,16 +5,19 @@
 
 import logging
 from functools import partial
+from itertools import pairwise
 from typing import Any
 
 import torch
 import torch.distributed as dist
 from torch import nn
+
 try:
     from torch.distributed._composable.fsdp import MixedPrecisionPolicy, fully_shard
 except ImportError:
     pass
 from torch.distributed.device_mesh import DeviceMesh, init_device_mesh
+
 # from torch.distributed.fsdp import register_fsdp_forward_method
 try:
     from torch.distributed.fsdp._fully_shard._fsdp_state import FSDPState
@@ -23,7 +26,6 @@ except ImportError:
 from torch.utils.checkpoint import create_selective_checkpoint_contexts
 
 from cam.utils import utils
-
 
 logger = logging.getLogger("cam")
 
@@ -163,7 +165,7 @@ def fsdp_transformer(fsdp_config: dict[str, Any], model: nn.Module, reshard_afte
         blocks[block_id] = fully_shard(block, **fsdp_config, reshard_after_forward=reshard_after_forward)
     prev_block: FSDPState
     next_block: FSDPState
-    for prev_block, next_block in zip(blocks, blocks[1:]):
+    for prev_block, next_block in pairwise(blocks):
         prev_block.set_modules_to_forward_prefetch([next_block])
         if reshard_after_forward:
             next_block.set_modules_to_backward_prefetch([prev_block])
@@ -185,7 +187,7 @@ def ac_compile_parallelize(
     3/ FSDP blocks + global model
     """
     assert (
-        isinstance(trained_model, nn.ModuleDict) and "backbone" in trained_model.keys()
+        isinstance(trained_model, nn.ModuleDict) and "backbone" in trained_model
     ), f"{trained_model} does not contain a backbone?"
     logger.info("DISTRIBUTED FSDP -- preparing model for distributed training")
     if utils.has_batchnorms(trained_model):
@@ -223,7 +225,7 @@ def ac_compile_parallelize(
         all_pgs = [trained_model_process_group] + inference_only_models_process_groups
     if cfg.train.compile:
         for model in all_models:
-            for k in model.keys():
+            for k in model:
                 if k == "backbone":
                     ARCH_TYPE_MAP[type(model[k])]["compile_fn"](cfg, model[k])
                 else:
@@ -250,7 +252,7 @@ def ac_compile_parallelize(
         else:
             world_mesh = DeviceMesh.from_group(pg, "cuda")
         fsdp_config = {"mesh": world_mesh, "mp_policy": mp_policy}
-        for k in model.keys():
+        for k in model:
             if k == "backbone":
                 ARCH_TYPE_MAP[type(model[k])]["fsdp_fn"](
                     fsdp_config, model[k], reshard_after_forward=reshard_after_forward
@@ -268,7 +270,7 @@ def ac_compile_parallelize(
 
     # 5/ FSDP2: Reshard immediately after forward for inference-only models
     for model in inference_only_models:
-        for k in model.keys():
+        for k in model:
             fsdp_state: FSDPState = model[k]._get_fsdp_state()
             if not fsdp_state._fsdp_param_group:
                 continue
