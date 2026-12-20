@@ -193,7 +193,7 @@ def test_frequency_skewed_imagenet_oversamples_true_classes_deterministically(tm
 
 def test_multicrop_transform_compatibility_with_imagenet_quix(tmp_path: Path):
     """ImageNetQuix with a multi-crop transform yields (dict[str, Tensor], int)."""
-    root = _make_synthetic_quix_in1k(tmp_path, num_classes=10, per_class_train=4)
+    root = _make_synthetic_quix_in1k(tmp_path, num_classes=10, per_class_train=6)
 
     def dummy_multicrop(img: Image.Image) -> dict[str, list[torch.Tensor]]:
         arr = torch.from_numpy(np.array(img, dtype=np.float32)).permute(2, 0, 1)
