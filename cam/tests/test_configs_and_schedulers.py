@@ -11,6 +11,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from cam.configs.config import get_default_config
 from cam.data.loaders import _parse_dataset_str
+from cam.fsdp.ac_compile_parallelize import should_reshard_after_forward
 from cam.train.train import build_schedulers
 
 
@@ -58,3 +59,31 @@ def test_quix_dataset_string_parsing():
     )
     assert cls_sk.__name__ == "ImageNetQuix"
     assert kw_sk["skew_classes"] == 100 and kw_sk["skew_factor"] == 10
+
+
+def test_fsdp_reshard_policy_matches_sharding_strategy():
+    """SHARD_GRAD_OP must disable reshard_after_forward to prevent concurrent backward AllGather/ReduceScatter."""
+    default_cfg = get_default_config()
+    lumi_cfg = OmegaConf.load(REPO_ROOT / "cam/configs/train/ot_cam_vitb_100ep_lumi.yaml")
+    cfg = OmegaConf.merge(default_cfg, lumi_cfg)
+    assert cfg.compute_precision.sharding_strategy == "SHARD_GRAD_OP"
+    assert should_reshard_after_forward(cfg) is False
+
+    cfg_full = OmegaConf.merge(cfg, {"compute_precision": {"sharding_strategy": "FULL_SHARD"}})
+    assert should_reshard_after_forward(cfg_full) is True
+
+
+def test_lumi_sbatch_scripts_export_required_multinode_env():
+    """Both LUMI multi-node launchers must export Slingshot, MIOpen, fork-safe CXI, and NCCL error handling vars."""
+    required_exports = (
+        "SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3",
+        "SINGULARITYENV_MIOPEN_USER_DB_PATH=",
+        "SINGULARITYENV_CXI_FORK_SAFE=1",
+        "SINGULARITYENV_CXI_FORK_SAFE_HP=1",
+        "SINGULARITYENV_FI_CXI_DISABLE_CQ_HUGETLB=1",
+        "SINGULARITYENV_TORCH_NCCL_ASYNC_ERROR_HANDLING=1",
+    )
+    for rel_path in ("scripts/lumi/smoke_test.sbatch", "scripts/lumi/train_cam.sbatch"):
+        content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        for token in required_exports:
+            assert token in content, f"Missing {token!r} in {rel_path}"

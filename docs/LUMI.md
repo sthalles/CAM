@@ -41,14 +41,20 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
 
 ---
 
-## 3. Git-Only Remote Workflow
+## 3. GitHub-Synced Remote Workflow
 
-1. Edit and commit locally (e.g., on branch `feat/ot-cam`).
-2. Push to LUMI using the configured `lumi` remote (backed by `Host lumi` in `~/.ssh/config`):
+Local dev, GitHub (`origin`), and LUMI must stay strictly in sync through GitHub (never ad-hoc file copies or direct SSH pushes):
+
+1. Edit and commit locally on branch `feat/ot-cam`.
+2. Push to GitHub (`origin`):
    ```bash
-   GIT_TERMINAL_PROMPT=0 git push lumi feat/ot-cam
+   git push origin feat/ot-cam
    ```
-3. Run unit tests (`ssh lumi 'cd /project/project_465003462/thalles/CAM && bash scripts/lumi/run_tests.sh'`) or submit SLURM GPU jobs—never run training on login nodes (`uan*`).
+3. Sync LUMI from GitHub:
+   ```bash
+   ssh lumi 'cd /project/project_465003462/thalles/CAM && git fetch origin && git checkout feat/ot-cam && git pull --ff-only origin feat/ot-cam'
+   ```
+4. Run unit tests (`ssh lumi 'cd /project/project_465003462/thalles/CAM && bash scripts/lumi/run_tests.sh'`) before submitting SLURM GPU jobs—never run training on login nodes (`uan*`).
 
 ### Operational Gotchas
 - Always wrap non-interactive remote SSH checks with `timeout 15` so a dropped socket never hangs a session.
@@ -68,10 +74,13 @@ Each LUMI-G node has **8 MI250X GCDs** (`--gpus-per-node=8`), 56 usable CPU core
 | **`small-g`** | Sub-node (resource) | **8 GPUs total** (across up to 4 nodes) | `3-00:00:00` | Billed by requested GPUs; may share node | 1–8 GPU jobs (evals, k-NN, linear, NYU depth, ADE20K, DAVIS, or 8-GPU runs >48h) |
 | **`standard-g`** | Whole node | Up to 1,024 nodes | `2-00:00:00` | Whole-node billing (`--mem=0`); 2,728 total nodes | **Primary partition for all 16-GPU (2-node) and 32-GPU (4-node) pre-training** |
 
-### Multi-Node Networking & Caches (Required on LUMI)
+### Multi-Node Networking, FSDP2 & Caches (Required on LUMI)
 - `SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3` — routes RCCL over LUMI's Cray Slingshot HSN.
+- `SINGULARITYENV_CXI_FORK_SAFE=1`, `SINGULARITYENV_CXI_FORK_SAFE_HP=1`, `SINGULARITYENV_FI_CXI_DISABLE_CQ_HUGETLB=1` — prevents CXI/Libfabric memory registration deadlocks when multi-worker PyTorch `DataLoader` forks child processes after `dist.init_process_group()`.
+- `SINGULARITYENV_TORCH_NCCL_ASYNC_ERROR_HANDLING=1` — fails fast with diagnostics instead of silent hangs on collective timeouts.
 - `SINGULARITYENV_MIOPEN_USER_DB_PATH=/tmp/miopen-$USER-$SLURM_JOB_ID` and `SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR=/tmp/miopen-$USER-$SLURM_JOB_ID` — keeps MIOpen SQLite caches on node-local `/tmp` (avoids Lustre locking hangs).
 - `SINGULARITYENV_OMP_NUM_THREADS=1` — prevents OpenMP oversubscription across 8 ranks per node.
+- **FSDP2 Single-Root `SHARD_GRAD_OP` (`reshard_after_forward=False`)**: `cam/fsdp/ac_compile_parallelize.py` wraps `student` (`backbone`, `cam_head`, `ibot_head`) under a single FSDP2 root with `reshard_after_forward=False` under `SHARD_GRAD_OP`. Keeping all submodels on one `FSDPCommContext` and eliminating concurrent backward `AllGather`/`ReduceScatter` streams on the shared RCCL communicator prevents multi-node (4-node / 32-GPU) GPU-stream deadlocks.
 
 ---
 

@@ -11,5 +11,5 @@ Judgement-based standards enforced during `/code-review`. Mechanical lint/test c
 
 ## Cluster & Data Safety
 
-- **Git-only remote deployment**: Never sync code to LUMI with ad-hoc file copies; commit locally, push to the `lumi` git remote, and run unit tests before submitting SLURM jobs.
+- **GitHub-synced remote deployment**: Never sync code to LUMI with ad-hoc file copies or direct SSH pushes; commit locally, push to GitHub (`origin`), sync LUMI via `git pull origin <branch>`, and run unit tests before submitting SLURM jobs.
 - **Strict LUMI write boundaries**: Write code only under `/project/project_465003462/thalles/CAM` and outputs/checkpoints/logs only under `/scratch/project_465003462/thalles/CAM`. Never edit or delete files belonging to other cluster users.
