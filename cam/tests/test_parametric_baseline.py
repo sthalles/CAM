@@ -103,6 +103,7 @@ def test_parametric_meta_arch_has_no_memory_and_computes_losses_with_gradients()
         lambda t: torch.full_like(
             t,
             fill_value=math.nan if t.dtype.is_floating_point else (2 ** (t.dtype.itemsize * 8 - 1) - 1),
+            device="cpu",
         ),
         recurse=True,
     )
