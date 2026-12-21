@@ -6,10 +6,10 @@ import os
 import random
 import tarfile
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import torch
@@ -17,6 +17,14 @@ from torch.utils.data import Dataset
 from torchvision.datasets.vision import StandardTransform
 
 logger = logging.getLogger("cam")
+
+ShardIndex = dict[str, dict[str, dict[str, int]]]
+
+
+class _QuixEntry(NamedTuple):
+    sample_key: str
+    shard_name: str
+    cls_offset: int
 
 
 class _Split(Enum):
@@ -29,12 +37,32 @@ def _load_json(path: str | Path) -> Any:
         return json.load(f)
 
 
-def _ordered_quix_entries(
-    shard_index: dict[str, dict[str, dict[str, int]]],
-) -> list[tuple[str, str, int]]:
-    """Return `(sample_key, shard_name, cls_offset)` in exact QuixDataset deterministic offset order."""
+def map_sample_keys_to_class_ids(sample_keys: Sequence[str], root: str | Path) -> np.ndarray | None:
+    """Map `<synset>_<id>` sample keys to int64 class IDs via `<root>/synset_match.json`.
+
+    Returns `None` if `synset_match.json` is absent or any sample key does not start with a known synset.
+    """
+    synset_path = Path(root) / "synset_match.json"
+    if not synset_path.is_file():
+        return None
+    synset_list = _load_json(synset_path)
+    if not isinstance(synset_list, list):
+        return None
+    synset_to_idx = {str(s): i for i, s in enumerate(synset_list)}
+    mapped: list[int] = []
+    for name in sample_keys:
+        syn = str(name).split("_", 1)[0]
+        cls_id = synset_to_idx.get(syn)
+        if cls_id is None:
+            return None
+        mapped.append(cls_id)
+    return np.asarray(mapped, dtype=np.int64)
+
+
+def _ordered_quix_entries(shard_index: ShardIndex) -> list[_QuixEntry]:
+    """Return entries in exact QuixDataset deterministic offset order."""
     shard_keys = sorted(shard_index.keys())
-    records: list[tuple[int, int, str, str, int]] = []
+    records: list[tuple[int, int, _QuixEntry]] = []
     for shard_idx, shard_name in enumerate(shard_keys):
         shard_exts = shard_index[shard_name]
         if ".jpg" not in shard_exts or ".cls" not in shard_exts:
@@ -44,12 +72,12 @@ def _ordered_quix_entries(
         for name in set(jpg_map).intersection(cls_map):
             jpg_off = jpg_map[name]
             cls_off = cls_map[name]
-            records.append((shard_idx, min(jpg_off, cls_off), name, shard_name, cls_off))
+            records.append((shard_idx, min(jpg_off, cls_off), _QuixEntry(name, shard_name, cls_off)))
     records.sort(key=lambda r: (r[0], r[1]))
-    return [(r[2], r[3], r[4]) for r in records]
+    return [r[2] for r in records]
 
 
-def _index_contains_any(shard_index: dict[str, dict[str, dict[str, int]]], keys: set[str]) -> bool:
+def _index_contains_any(shard_index: ShardIndex, keys: set[str]) -> bool:
     for shard_exts in shard_index.values():
         jpg_map = shard_exts.get(".jpg")
         if jpg_map is not None and any(k in jpg_map for k in keys):
@@ -62,7 +90,7 @@ class ImageNetQuix(Dataset):
 
     Supports:
     - Standard ImageNet-1K (`index=train.idx.json` / `val.idx.json`)
-    - ImageNet-LT sample-key lists (`subset=lt_train.json` / `lt_val.json`, or `index=lt_train.json`)
+    - ImageNet-LT sample-key lists (`index=lt_train.json` / `lt_val.json`)
     - Controlled true class-based Frequency-Skewed ImageNet via `skew_classes`, `skew_factor`, `skew_seed`
       (oversampling a deterministic class subset in memory without duplicating disk shards)
     """
@@ -76,7 +104,6 @@ class ImageNetQuix(Dataset):
         root: str,
         extra: str | None = None,
         index: str | None = None,
-        subset: str | None = None,
         skew_classes: int = 0,
         skew_factor: int = 1,
         skew_seed: int = 0,
@@ -110,15 +137,10 @@ class ImageNetQuix(Dataset):
         is_train = split == _Split.TRAIN
 
         # Detect whether `index` is a sample-key list (e.g. lt_train.json / lt_val.json) vs a tar offset dict.
-        subset_fname = subset
+        subset_fname: str | None = None
         tar_index_fname: str | None = index
         subset_keys: list[str] | None = None
-        if subset_fname is not None:
-            loaded_subset = _load_json(os.path.join(self.root, subset_fname))
-            if not isinstance(loaded_subset, list):
-                raise ValueError(f"Expected JSON list in subset file {subset_fname!r}, got {type(loaded_subset).__name__}")
-            subset_keys = [str(k) for k in loaded_subset]
-        elif index is not None:
+        if index is not None:
             index_path = os.path.join(self.root, index)
             if os.path.isfile(index_path):
                 loaded_index = _load_json(index_path)
@@ -130,13 +152,11 @@ class ImageNetQuix(Dataset):
         self.subset = subset_fname
         quix_is_train = is_train
         resolved_tar_index = tar_index_fname or ("train.idx.json" if quix_is_train else "val.idx.json")
-        shard_index: dict[str, dict[str, dict[str, int]]] = _load_json(os.path.join(self.root, resolved_tar_index))
+        shard_index: ShardIndex = _load_json(os.path.join(self.root, resolved_tar_index))
 
         # ImageNet-LT val keys (lt_val.json) come from train shards rather than val_0000.tar.
         if subset_keys is not None and not quix_is_train and not _index_contains_any(shard_index, set(subset_keys)):
-            train_shard_index: dict[str, dict[str, dict[str, int]]] = _load_json(
-                os.path.join(self.root, "train.idx.json")
-            )
+            train_shard_index: ShardIndex = _load_json(os.path.join(self.root, "train.idx.json"))
             if _index_contains_any(train_shard_index, set(subset_keys)):
                 quix_is_train = True
                 resolved_tar_index = "train.idx.json"
@@ -167,7 +187,7 @@ class ImageNetQuix(Dataset):
 
         if subset_keys is not None:
             subset_set = set(subset_keys)
-            matched = [i for i, (name, _, _) in enumerate(self._entries) if name in subset_set]
+            matched = [i for i, entry in enumerate(self._entries) if entry.sample_key in subset_set]
             if len(matched) != len(subset_set):
                 missing = len(subset_set) - len(matched)
                 raise ValueError(
@@ -194,29 +214,16 @@ class ImageNetQuix(Dataset):
         if self._base_targets is not None:
             return self._base_targets
 
-        synset_path = os.path.join(self.root, "synset_match.json")
-        if os.path.isfile(synset_path):
-            synset_list = _load_json(synset_path)
-            if isinstance(synset_list, list):
-                synset_to_idx = {str(s): i for i, s in enumerate(synset_list)}
-                mapped: list[int] = []
-                all_matched = True
-                for name, _, _ in self._entries:
-                    syn = name.split("_", 1)[0]
-                    cls_id = synset_to_idx.get(syn)
-                    if cls_id is None:
-                        all_matched = False
-                        break
-                    mapped.append(cls_id)
-                if all_matched:
-                    self._base_targets = np.asarray(mapped, dtype=np.int64)
-                    return self._base_targets
+        mapped = map_sample_keys_to_class_ids([e.sample_key for e in self._entries], self.root)
+        if mapped is not None:
+            self._base_targets = mapped
+            return self._base_targets
 
         # Fallback (e.g. val.idx.json with ILSVRC2012_val_* keys): read tiny `.cls` payloads sequentially per shard.
         targets = np.empty(len(self._entries), dtype=np.int64)
         by_shard: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        for entry_idx, (_, shard_name, cls_offset) in enumerate(self._entries):
-            by_shard[shard_name].append((cls_offset, entry_idx))
+        for entry_idx, entry in enumerate(self._entries):
+            by_shard[entry.shard_name].append((entry.cls_offset, entry_idx))
 
         for shard_name, items in by_shard.items():
             items.sort(key=lambda x: x[0])

@@ -6,7 +6,7 @@
 #   TRAIN_DATASET       = ImageNetLTQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k
 #   CLASS_GROUPS_SOURCE = /scratch/project_465003462/data/IN1k/lt_train.json
 #   LINEAR_EPOCHS       = 10
-#   LINEAR_EPOCH_LENGTH = 1250
+#   LINEAR_EPOCH_LENGTH = 1250  (fixed 12,500-step DINOv3 linear probing schedule; override to 113 for 10 LT passes)
 #SBATCH --account=project_465003462
 #SBATCH --partition=small-g
 #SBATCH --nodes=1

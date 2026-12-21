@@ -27,7 +27,7 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
    ```
    Provides native `/opt/venv/bin/python` with **PyTorch 2.11 + ROCm 7.2 + torchvision 0.26** and LUMI Slingshot/RCCL bindings via `module load Local-LAIF lumi-aif-singularity-bindings/1.0.1`.
 2. **Overlay (`cam-env.sqsh`)**:
-   Built once via [build_env.sh](../scripts/lumi/build_env.sh), which creates a temporary venv on `/scratch`, installs `quixdata` (`https://github.com/mariuaas/quixdata`) and CAM's extra Python dependencies (`omegaconf`, `ftfy`, `regex`, `scikit-learn`, `submitit`, `termcolor`, `torchmetrics`, `psutil`, `pytest`, `scipy`), packs it with `mksquashfs` into a single 72 MB file at `/project/project_465003462/thalles/cam-env.sqsh`, and removes the temporary build directory.
+   Built once via [build_env.sh](../scripts/lumi/build_env.sh), which creates a temporary venv on `/scratch`, installs `quixdata` (`https://github.com/mariuaas/quixdata`) and CAM's extra Python dependencies (`omegaconf`, `ftfy`, `regex`, `scikit-learn`, `submitit`, `termcolor`, `torchmetrics`, `psutil`, `pytest`, `scipy`, `pandas`), packs it with `mksquashfs` into a single 72 MB file at `/project/project_465003462/thalles/cam-env.sqsh`, and removes the temporary build directory.
 3. **Runtime mounting**:
    Every job mounts the overlay into the container and appends its `site-packages` to `PYTHONPATH` **without** replacing the container's `/opt/venv/bin/python`:
    ```bash

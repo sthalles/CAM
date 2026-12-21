@@ -314,7 +314,7 @@ def build_data_loader_from_cfg(
     )
     if (
         hasattr(dataset, "save_skew_metadata")
-        and getattr(dataset, "skew_classes", 0) > 0
+        and bool(getattr(dataset, "head_class_ids", None))
         and distributed.is_main_process()
     ):
         meta_path = os.path.join(cfg.train.output_dir, "skew_metadata.json")

@@ -74,7 +74,7 @@ def main() -> None:
     lt_groups = build_shot_class_groups(lt_counts, many_threshold=100, medium_threshold=20)
     for idx in (0, 50_000, len(ds_lt_train) - 1):
         crops, label = ds_lt_train[idx]
-        assert isinstance(crops, dict) and len(crops["global_crops"]) == 2
+        assert isinstance(crops, dict) and len(crops["global_crops"]) == 2 and len(crops["local_crops"]) == 8
         assert isinstance(label, int) and label == int(targets_lt[idx])
 
     ds_lt_val = make_dataset(dataset_str=f"ImageNetLTQuix:split=VAL:root={args.root}")
@@ -82,6 +82,9 @@ def main() -> None:
     assert len(ds_lt_val) == 20_000, f"Expected 20,000 LT val samples, got {len(ds_lt_val)}"
     lt_val_counts = np.bincount(targets_lt_val, minlength=1000)
     assert int(lt_val_counts.min()) == 20 and int(lt_val_counts.max()) == 20
+    for idx in (0, 10_000, len(ds_lt_val) - 1):
+        img, label = ds_lt_val[idx]
+        assert img.size[0] > 0 and isinstance(label, int) and label == int(targets_lt_val[idx])
 
     summary["imagenet_lt"] = {
         "train_samples": len(ds_lt_train),
@@ -120,7 +123,7 @@ def main() -> None:
 
     for idx in (0, len(ds_skew) // 2, len(ds_skew) - 1):
         crops, label = ds_skew[idx]
-        assert isinstance(crops, dict) and len(crops["global_crops"]) == 2
+        assert isinstance(crops, dict) and len(crops["global_crops"]) == 2 and len(crops["local_crops"]) == 8
         assert isinstance(label, int) and label == int(targets_skew[idx])
 
     skew_meta_path = out_dir / f"in1k_skew{args.skew_classes}_x{args.skew_factor}_seed{args.skew_seed}.json"

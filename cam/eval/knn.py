@@ -16,7 +16,6 @@ import torch
 import torch.backends.cudnn as cudnn
 from omegaconf import MISSING
 from torch.nn.functional import one_hot, softmax
-from torchmetrics import MetricCollection
 
 import cam.distributed as distributed
 from cam.data import SamplerType, make_data_loader, make_dataset
@@ -36,9 +35,10 @@ from cam.eval.data import (
 )
 from cam.eval.helpers import args_dict_to_dataclass, cli_parser, write_results
 from cam.eval.metrics import (
+    SHOT_SPLIT_SUFFIX,
     ClassificationMetricType,
+    attach_shot_split_metrics,
     build_classification_metric,
-    build_shot_split_metrics,
     load_class_groups,
 )
 from cam.eval.setup import ModelConfig, load_model_and_context
@@ -298,8 +298,8 @@ def _log_and_format_results_dict(input_results_dict, few_shot_n_tries: int) -> D
                 results_dict[f"{knn_} Top 5"] = top5
                 results_string += f" Top5: {top5:.2f}"
             for metric_key, metric_val in input_results_dict[knn_].items():
-                if metric_key.endswith("-top-1"):
-                    group_label = metric_key.removesuffix("-top-1").capitalize()
+                if metric_key.endswith(SHOT_SPLIT_SUFFIX):
+                    group_label = metric_key.removesuffix(SHOT_SPLIT_SUFFIX).capitalize()
                     results_dict[f"{knn_} {group_label} Top 1"] = metric_val
                     results_string += f" {group_label} Top1: {metric_val:.2f}"
         else:
@@ -310,9 +310,10 @@ def _log_and_format_results_dict(input_results_dict, few_shot_n_tries: int) -> D
                 top5_mean, top5_std = input_results_dict[knn_]["top-5_mean"], input_results_dict[knn_]["top-5_std"]
                 results_dict[f"{knn_} Top 5"] = top5_mean
                 results_string += f" Top5 Avg: {top5_mean:.2f}, Top5 Std {top5_std:.2f}"
+            mean_suffix = f"{SHOT_SPLIT_SUFFIX}_mean"
             for metric_key, metric_val in input_results_dict[knn_].items():
-                if metric_key.endswith("-top-1_mean"):
-                    group_label = metric_key.removesuffix("-top-1_mean").capitalize()
+                if metric_key.endswith(mean_suffix):
+                    group_label = metric_key.removesuffix(mean_suffix).capitalize()
                     std_val = input_results_dict[knn_][metric_key.replace("_mean", "_std")]
                     results_dict[f"{knn_} {group_label} Top 1"] = metric_val
                     results_string += f" {group_label} Top1 Avg: {metric_val:.2f}, Std {std_val:.2f}"
@@ -343,8 +344,8 @@ def eval_knn_with_model(*, model: torch.nn.Module, autocast_dtype, config: KnnEv
     metric_collection = build_classification_metric(config.eval.test_metric_type, num_classes=num_classes)
     if config.eval.class_groups_source is not None:
         class_groups = load_class_groups(config.eval.class_groups_source, num_classes=num_classes)
-        metric_collection = MetricCollection(
-            {**dict(metric_collection.items()), **build_shot_split_metrics(num_classes, class_groups)}
+        metric_collection = attach_shot_split_metrics(
+            metric_collection, num_classes=num_classes, class_groups=class_groups
         )
     config.eval.batch_size = config.eval.batch_size or config.train.batch_size
     test_data_loader = make_test_data_loader(config.eval, transform)

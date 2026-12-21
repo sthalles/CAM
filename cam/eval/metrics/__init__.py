@@ -4,13 +4,14 @@
 # the terms of the DINOv3 License Agreement.
 
 from .classification import (
+    SHOT_SPLIT_SUFFIX,
     AveragingMethod,
     ClassGroupTop1Accuracy,
     ClassificationMetricType,
     MacroAveragedMeanReciprocalRank,
     MeanAveragePrecisionVOC2007,
-    ShotSplitAccuracy,
     accuracy,
+    attach_shot_split_metrics,
     build_classification_metric,
     build_shot_class_groups,
     build_shot_split_metrics,

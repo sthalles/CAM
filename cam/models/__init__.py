@@ -101,26 +101,21 @@ def load_backbone_from_dcp_checkpoint(
     ckpt_dir: Union[str, Path],
     *,
     no_dist: bool = False,
+    reader=None,
+    metadata_keys: set[str] | None = None,
 ) -> None:
-    """Load an unsharded teacher backbone directly from a PyTorch DCP checkpoint directory.
-
-    Supports both full training checkpoints (`model.model_ema.backbone.*`) and standalone
-    eval teacher checkpoints (`model.backbone.*`).
-    """
+    """Load an unsharded teacher backbone directly from a full training PyTorch DCP checkpoint (`model.model_ema.backbone.*`)."""
     import torch.distributed.checkpoint as dcp
     import torch.distributed.checkpoint.filesystem as dcpfs
 
-    reader = dcpfs.FileSystemReader(ckpt_dir)
-    metadata_keys = set(reader.read_metadata().state_dict_metadata.keys())
+    reader = reader if reader is not None else dcpfs.FileSystemReader(ckpt_dir)
+    if metadata_keys is None:
+        metadata_keys = set(reader.read_metadata().state_dict_metadata.keys())
 
-    if any(k.startswith("model.model_ema.backbone.") for k in metadata_keys):
-        inner_prefix = "model_ema.backbone."
-    elif any(k.startswith("model.backbone.") for k in metadata_keys):
-        inner_prefix = "backbone."
-    else:
+    inner_prefix = "model_ema.backbone."
+    if not any(k.startswith(f"model.{inner_prefix}") for k in metadata_keys):
         raise RuntimeError(
-            f"Unsupported DCP checkpoint layout in {ckpt_dir}: expected 'model.model_ema.backbone.*' "
-            "or 'model.backbone.*' keys."
+            f"Unsupported DCP checkpoint layout in {ckpt_dir}: expected 'model.model_ema.backbone.*' keys."
         )
 
     model_sd = model.state_dict()
@@ -165,6 +160,8 @@ def build_model_for_eval(
                 model,
                 pretrained_weights,
                 no_dist=not dist.is_initialized(),
+                reader=reader,
+                metadata_keys=metadata_keys,
             )
         else:
             from cam.checkpointer import load_checkpoint

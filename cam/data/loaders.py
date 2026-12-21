@@ -51,7 +51,7 @@ def _parse_dataset_str(dataset_str: str):
 
     for token in tokens[1:]:
         key, value = token.split("=")
-        assert key in ("root", "extra", "split", "index", "subset", "skew_classes", "skew_factor", "skew_seed")
+        assert key in ("root", "extra", "split", "index", "skew_classes", "skew_factor", "skew_seed")
         kwargs[key] = value
 
     if name == "ImageNet":

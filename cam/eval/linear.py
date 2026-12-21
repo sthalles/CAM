@@ -19,7 +19,6 @@ import torch.backends.cudnn as cudnn
 import torch.nn as nn
 from omegaconf import MISSING
 from torch.nn.parallel import DistributedDataParallel
-from torchmetrics import MetricCollection
 
 import cam.distributed as distributed
 from cam.checkpointer import (
@@ -39,9 +38,10 @@ from cam.data.transforms import (
 from cam.eval.data import create_train_dataset_dict, get_num_classes, pad_multilabel_and_collate
 from cam.eval.helpers import args_dict_to_dataclass, cli_parser, write_results
 from cam.eval.metrics import (
+    SHOT_SPLIT_SUFFIX,
     ClassificationMetricType,
+    attach_shot_split_metrics,
     build_classification_metric,
-    build_shot_split_metrics,
     load_class_groups,
 )
 from cam.eval.setup import ModelConfig, load_model_and_context
@@ -314,10 +314,8 @@ class Evaluator:
 
         num_classes = len(self.class_mapping) if self.class_mapping is not None else self.training_num_classes
         metric = build_classification_metric(self.metric_type, num_classes=num_classes)
-        if self.class_groups is not None:
-            metric = MetricCollection(
-                {**dict(metric.items()), **build_shot_split_metrics(num_classes, self.class_groups)}
-            )
+        if self.class_groups is not None and self.class_mapping is None:
+            metric = attach_shot_split_metrics(metric, num_classes=num_classes, class_groups=self.class_groups)
         postprocessors = {
             k: LinearPostprocessor(v, self.class_mapping) for k, v in linear_classifiers.classifiers_dict.items()
         }
@@ -345,7 +343,7 @@ class Evaluator:
                 max_accuracy = metric_vals["top-1"].item()
                 best_classifier = classifier_string
                 best_split_accuracies = {
-                    k: v.item() for k, v in metric_vals.items() if k.endswith("-top-1")
+                    k: v.item() for k, v in metric_vals.items() if k.endswith(SHOT_SPLIT_SUFFIX)
                 }
 
         results_dict["best_classifier"] = {
@@ -402,7 +400,7 @@ class Evaluator:
             "best_classifier": full_results_dict["best_classifier"]["name"],
         }
         for split_key, split_acc in full_results_dict["best_classifier"].get("split_accuracies", {}).items():
-            group_name = split_key.removesuffix("-top-1")
+            group_name = split_key.removesuffix(SHOT_SPLIT_SUFFIX)
             results_dict[f"{self.dataset_str}_{group_name}_accuracy"] = 100.0 * split_acc
         return results_dict
 

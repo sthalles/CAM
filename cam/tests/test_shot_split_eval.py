@@ -7,7 +7,6 @@ from pathlib import Path
 import torch
 import torch.distributed.checkpoint as dcp
 import torch.nn as nn
-from torchmetrics import MetricCollection
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -15,14 +14,15 @@ if str(REPO_ROOT) not in sys.path:
 
 from cam.eval.knn import _log_and_format_results_dict
 from cam.eval.metrics.classification import (
+    ClassGroupTop1Accuracy,
     ClassificationMetricType,
-    ShotSplitAccuracy,
+    attach_shot_split_metrics,
     build_classification_metric,
     build_shot_class_groups,
-    build_shot_split_metrics,
     load_class_groups,
 )
 from cam.models import load_backbone_from_dcp_checkpoint
+from cam.tests.test_nonuniform_data import _make_synthetic_quix_in1k
 
 
 def test_build_shot_class_groups_exact_boundaries():
@@ -45,7 +45,7 @@ def test_build_shot_class_groups_exact_boundaries():
     }
 
 
-def test_shot_split_accuracy_and_metric_collection():
+def test_shot_split_metrics_and_metric_collection():
     """Verify exact Overall, Many, Medium, and Few Top-1 accuracies on a worked example."""
     num_classes = 6
     class_groups = {"many": [0, 1], "medium": [2, 3], "few": [4, 5]}
@@ -68,35 +68,26 @@ def test_shot_split_accuracy_and_metric_collection():
     preds = torch.stack(preds_list, dim=0)
     targets = torch.tensor(targets_list, dtype=torch.long)
 
-    # 1. Standalone ShotSplitAccuracy over two mini-batches
-    shot_metric = ShotSplitAccuracy(num_classes=num_classes, class_groups=class_groups)
-    shot_metric.update(preds[:12], targets[:12])
-    shot_metric.update(preds[12:], targets[12:])
-    out = shot_metric.compute()
-    assert abs(out["top-1"].item() - 11.0 / 24.0) < 1e-6
-    assert abs(out["many-top-1"].item() - 0.75) < 1e-6
-    assert abs(out["medium-top-1"].item() - 0.50) < 1e-6
-    assert abs(out["few-top-1"].item() - 0.125) < 1e-6
-
-    # 2. Composed inside MetricCollection alongside standard Top-1/Top-5 (as used in knn.py & linear.py)
+    # 1. Composed inside MetricCollection alongside standard Top-1/Top-5 over two mini-batches
     base_metrics = build_classification_metric(ClassificationMetricType.MEAN_ACCURACY, num_classes=num_classes)
-    combined = MetricCollection({**dict(base_metrics.items()), **build_shot_split_metrics(num_classes, class_groups)})
+    combined = attach_shot_split_metrics(base_metrics, num_classes=num_classes, class_groups=class_groups)
     cloned = combined.clone()
-    cloned.update(preds, targets)
+    cloned.update(preds[:12], targets[:12])
+    cloned.update(preds[12:], targets[12:])
     res = cloned.compute()
     assert abs(res["top-1"].item() - 11.0 / 24.0) < 1e-6
     assert abs(res["many-top-1"].item() - 0.75) < 1e-6
     assert abs(res["medium-top-1"].item() - 0.50) < 1e-6
     assert abs(res["few-top-1"].item() - 0.125) < 1e-6
 
-    # 3. Empty group gracefully returns 0.0 without NaN
-    empty_metric = ShotSplitAccuracy(num_classes=num_classes, class_groups={"empty": []})
+    # 2. Empty group gracefully returns 0.0 without NaN
+    empty_metric = ClassGroupTop1Accuracy(num_classes=num_classes, class_ids=[])
     empty_metric.update(preds, targets)
-    assert empty_metric.compute()["empty-top-1"].item() == 0.0
+    assert empty_metric.compute().item() == 0.0
 
 
-def test_load_class_groups_from_lt_json_and_skew_metadata(tmp_path: Path):
-    """load_class_groups supports lt_train.json sample-key lists and skew_metadata.json files."""
+def test_load_class_groups_from_lt_json_skew_metadata_and_dataset_str(tmp_path: Path):
+    """load_class_groups supports lt_train.json, skew_metadata.json, and skewed dataset strings."""
     # 1. ImageNet-LT sample-key list + synset_match.json
     synsets = ["n00000000", "n00000001", "n00000002", "n00000003"]
     (tmp_path / "synset_match.json").write_text(json.dumps(synsets), encoding="utf-8")
@@ -120,6 +111,13 @@ def test_load_class_groups_from_lt_json_and_skew_metadata(tmp_path: Path):
     )
     skew_groups = load_class_groups(str(skew_path), num_classes=4)
     assert skew_groups == {"head": [0, 2], "tail": [1, 3]}
+
+    # 3. Frequency-Skewed ImageNetQuix dataset string resolves head/tail (not all-"many")
+    quix_root = _make_synthetic_quix_in1k(tmp_path / "quix", num_classes=10, per_class_train=6)
+    skew_ds_str = f"ImageNetQuix:split=TRAIN:root={quix_root}:skew_classes=3:skew_factor=5:skew_seed=0"
+    ds_groups = load_class_groups(skew_ds_str, num_classes=10)
+    assert set(ds_groups.keys()) == {"head", "tail"}
+    assert len(ds_groups["head"]) == 3 and len(ds_groups["tail"]) == 7
 
 
 def test_knn_results_formatter_includes_shot_splits():

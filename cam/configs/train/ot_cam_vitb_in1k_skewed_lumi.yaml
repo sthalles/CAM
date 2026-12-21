@@ -69,7 +69,7 @@ train:
   saveckp_freq: 20
   seed: 0
   num_workers: 6
-  OFFICIAL_EPOCH_LENGTH: 1250
+  OFFICIAL_EPOCH_LENGTH: 1250  # Step-matched (100 * 1250 = 125k steps) to 100-epoch balanced ImageNet-1K
   monitor_gradient_norm: false
   chunk_schedule: []
   use_teacher_head: true
