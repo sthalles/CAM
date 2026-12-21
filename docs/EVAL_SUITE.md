@@ -30,7 +30,17 @@ Per project compute policy, **do not launch Standard Parametric DINOv3 balanced 
   - 400 ep: IN-1K `81.0 / 79.3`, ADE20K `mIoU = 38.46`, NYU Depth `a1=0.755, abs_rel=0.177, rmse=0.550`, DAVIS `61.5`.
 - **Exception (new regime never run before)**: `ParametricDINOMetaArch` IS run on **ImageNet-LT** (`dinov3_in1k_lt`, 45,200 steps on `small-g`, ~140 GPU-hours) because no prior DINOv3 ImageNet-LT checkpoint exists.
 
-### 1.3 Editorial & Protocol Mismatches Logged for ICML Manuscript
+### 1.3 Prior Checkpoints Registry (Check Before Launching Any Baseline)
+
+| Baseline Model | Regime / Schedule | Paper/Log Metrics Available? | LUMI `/scratch` Checkpoint Path |
+|---|---|---|---|
+| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 100 ep | Yes (IN-1K, ROx/RPar, DAVIS, Copydays, ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_100ep.pth` |
+| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 400 ep | Yes (Full suite incl. NYU Depth & ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_400ep.pth` |
+| **Prior IEEE TIP CAM ViT-B/16** | Balanced IN-1K, 100 / 400 ep | Yes (`logs/`, IEEE TIP PDF) | *Optional — pending user confirmation* |
+| **Passive FIFO ViT-B/16** | Balanced IN-1K, 100 ep | Running on LUMI (`fifo_vitb_100ep`) | `/scratch/project_465003462/thalles/CAM/fifo_vitb_100ep/` |
+| **Passive FIFO ViT-B/16** | Balanced IN-1K, 400 ep | No (only 50ep in prior paper) | *Pending confirmation / Ticket 08* |
+
+### 1.4 Editorial & Protocol Mismatches Logged for ICML Manuscript
 
 1. **Transfer Learning Dataset Mismatch**: Prior Section V-D prose listed `SUN397 [35]`, whereas Table IV reported **Food** (`CUB, Aircraft, Caltech, Pets, DTD, Food, Flowers, Cars`). `cam/eval/transfer.py` explicitly supports all 8 Table IV datasets (`Food-101` cited as Bossard et al., ECCV 2014) **plus** optional `SUN397` so the final table and prose match 1-to-1.
 2. **Dense Evaluation Protocol Parity**:

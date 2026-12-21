@@ -199,3 +199,20 @@ def test_eval_sbatch_scripts_use_small_g_and_scratch_outputs():
         if not uses_common:
             assert "cam-env.sqsh" in content, f"{rel_path} must mount cam-env.sqsh"
             assert "SINGULARITYENV_MIOPEN_USER_DB_PATH=" in content, f"{rel_path} must isolate MIOpen cache to /tmp"
+
+
+def test_eval_entrypoints_calling_model_loader_enable_distributed():
+    """Every cam/eval/*.py module invoking load_model_and_context must initialize distributed via job_context or enable()."""
+    eval_dir = REPO_ROOT / "cam" / "eval"
+    checked = 0
+    for py_path in sorted(eval_dir.glob("*.py")):
+        if py_path.name == "setup.py":
+            continue
+        source = py_path.read_text(encoding="utf-8")
+        if "load_model_and_context(" not in source:
+            continue
+        checked += 1
+        assert ("job_context(" in source) or ("distributed.enable(" in source), (
+            f"{py_path.relative_to(REPO_ROOT)} calls load_model_and_context() without job_context() or distributed.enable()"
+        )
+    assert checked >= 5, f"Expected >= 5 eval entrypoints using load_model_and_context, found {checked}"
