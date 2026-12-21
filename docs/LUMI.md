@@ -66,6 +66,8 @@ If a multi-node job stalls mid-training, bisect in **2 steps** before tuning ind
 - **Smoke evals vs. full evals**: When `small-g` queues in `(Priority)`, run short (<25 min) eval smoke tests on `dev-g` (`--partition=dev-g`); use `small-g` for full multi-hour evaluations.
 - **Transient node CXI aborts & auto-resume**: Multi-node `standard-g` jobs running 8h+ can hit a transient single-node CXI `SIGABRT`. Resubmitting `train_cam.sbatch` with the same `RUN_NAME` auto-resumes cleanly from the latest `ckpt/<iter>`.
 - **Storage-lean checkpointing**: Keep `checkpointing.max_to_keep: 1` and sparse `period`/`keep_every` (never per-epoch full DCP checkpoints); enforced across all `*lumi*.yaml` configs by `cam/tests/test_configs_and_schedulers.py`.
+- **Check prior paper/checkpoints before launching long baselines**: Always consult `paper/`, `logs/`, and `docs/EVAL_SUITE.md` before training a standard baseline from scratch (e.g., Standard Parametric DINOv3 100ep/400ep on balanced ImageNet-1K already has published numbers and saved checkpoints—reuse them to save GPU hours).
+- **Balance load between `small-g` and `standard-g`**: Offload shorter/non-uniform training runs (e.g., ImageNet-LT and Frequency-Skewed ImageNet on 1 node / 8 GPUs with `train.batch_size_per_gpu=128`, global BS 1,024, up to 72h) and all evaluations onto `small-g`, reserving `standard-g` (4 nodes / 32 GPUs, `bs=32`) for large balanced 100ep/400ep sweeps.
 - For 1-epoch `dev-g` smoke runs, always pair `optim.epochs=1` with `optim.warmup_epochs=0` and `teacher.warmup_teacher_temp_epochs=1`.
 
 ---

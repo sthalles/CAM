@@ -20,9 +20,9 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
           pip install --no-deps git+https://github.com/mariuaas/quixdata.git
       - name: Ruff lint
-        run: ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/eval/metrics/classification.py cam/tests/ scripts/lumi/validate_nonuniform_datasets.py
+        run: ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/loss/ibot_patch_loss.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/eval/metrics/classification.py cam/eval/segmentation.py cam/eval/davis.py cam/eval/retrieval.py cam/eval/transfer.py cam/eval/generate_ade20k_lists.py cam/tests/ scripts/lumi/validate_nonuniform_datasets.py
       - name: Mypy typecheck
-        run: mypy --follow-imports=silent cam/layers/cam_head.py cam/data/datasets/image_net_quix.py scripts/lumi/validate_nonuniform_datasets.py
+        run: mypy --follow-imports=silent cam/layers/cam_head.py cam/data/datasets/image_net_quix.py cam/eval/segmentation.py cam/eval/davis.py cam/eval/retrieval.py cam/eval/transfer.py cam/eval/generate_ade20k_lists.py scripts/lumi/validate_nonuniform_datasets.py
       - name: Check for leftover debug tags
         run: "! grep -rn --exclude-dir=__pycache__ '\\[DEBUG-' cam/ scripts/"
       - name: Unit tests
