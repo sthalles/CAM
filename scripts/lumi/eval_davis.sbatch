@@ -25,21 +25,11 @@ if [ ! -f "$DAVIS_ROOT/ImageSets/2017/val.txt" ]; then
   exit 1
 fi
 
-module purge >/dev/null 2>&1 || true
-module load Local-LAIF lumi-aif-singularity-bindings/1.0.1 >/dev/null 2>&1
+# shellcheck source=scripts/lumi/_common_env.sh
+source /project/project_465003462/thalles/CAM/scripts/lumi/_common_env.sh
 
-SIF=/appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-torch-u24r72f21m50t211-20261028_090706.sif
-PROJECT_ROOT=/project/project_465003462/thalles
-CODE="$PROJECT_ROOT/CAM"
-OVERLAY="$PROJECT_ROOT/cam-env.sqsh"
 OUT="/scratch/project_465003462/thalles/CAM/eval/$EVAL_NAME/davis2017"
-
-mkdir -p "$OUT" "/tmp/miopen-$USER-$SLURM_JOB_ID"
-
-export SINGULARITYENV_PYTHONPATH="$CODE:/user-software/lib/python3.12/site-packages"
-export SINGULARITYENV_OMP_NUM_THREADS=1
-export SINGULARITYENV_MIOPEN_USER_DB_PATH="/tmp/miopen-$USER-$SLURM_JOB_ID"
-export SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR="/tmp/miopen-$USER-$SLURM_JOB_ID"
+mkdir -p "$OUT"
 
 echo "=== Frozen DAVIS 2017 Eval: $EVAL_NAME | Root=$DAVIS_ROOT | Ckpt=$CKPT_PATH ==="
 
@@ -49,7 +39,13 @@ singularity exec \
   "$SIF" bash -c "
     set -euo pipefail
     cd '$CODE'
-    python -m cam.eval.davis \
+    python -m torch.distributed.run \
+      --nnodes=1 \
+      --nproc_per_node=1 \
+      --rdzv_id=${SLURM_JOB_ID} \
+      --rdzv_backend=c10d \
+      --rdzv_endpoint=${MASTER_ADDR}:${MASTER_PORT} \
+      -m cam.eval.davis \
       --config-file '$CONFIG_FILE' \
       --pretrained-weights '$CKPT_PATH' \
       --data-root '$DAVIS_ROOT' \

@@ -24,33 +24,16 @@ LINEAR_EPOCH_LENGTH=${5:-1250}
 TRAIN_DATASET="ImageNetQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k"
 VAL_DATASET="ImageNetQuix:split=VAL:root=/scratch/project_465003462/data/IN1k"
 
-module purge >/dev/null 2>&1 || true
-module load Local-LAIF lumi-aif-singularity-bindings/1.0.1 >/dev/null 2>&1
+# shellcheck source=scripts/lumi/_common_env.sh
+source /project/project_465003462/thalles/CAM/scripts/lumi/_common_env.sh
 
-SIF=/appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-torch-u24r72f21m50t211-20261028_090706.sif
-PROJECT_ROOT=/project/project_465003462/thalles
-CODE="$PROJECT_ROOT/CAM"
-OVERLAY="$PROJECT_ROOT/cam-env.sqsh"
 OUT="/scratch/project_465003462/thalles/CAM/eval/$EVAL_NAME"
 KNN_OUT="$OUT/knn"
 LIN_OUT="$OUT/linear"
+mkdir -p "$KNN_OUT" "$LIN_OUT"
 
-mkdir -p "$KNN_OUT" "$LIN_OUT" "/tmp/miopen-$USER-$SLURM_JOB_ID"
-
-MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
-MASTER_PORT_KNN=$((29500 + (SLURM_JOB_ID % 1000)))
-MASTER_PORT_LIN=$((MASTER_PORT_KNN + 1))
-NPROC=${SLURM_GPUS_ON_NODE:-8}
-
-export SINGULARITYENV_PYTHONPATH="$CODE:/user-software/lib/python3.12/site-packages"
-export SINGULARITYENV_OMP_NUM_THREADS=1
-export SINGULARITYENV_NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3
-export SINGULARITYENV_CXI_FORK_SAFE=1
-export SINGULARITYENV_CXI_FORK_SAFE_HP=1
-export SINGULARITYENV_FI_CXI_DISABLE_CQ_HUGETLB=1
-export SINGULARITYENV_TORCH_NCCL_ASYNC_ERROR_HANDLING=1
-export SINGULARITYENV_MIOPEN_USER_DB_PATH="/tmp/miopen-$USER-$SLURM_JOB_ID"
-export SINGULARITYENV_MIOPEN_CUSTOM_CACHE_DIR="/tmp/miopen-$USER-$SLURM_JOB_ID"
+MASTER_PORT_KNN=$MASTER_PORT
+MASTER_PORT_LIN=$((MASTER_PORT + 1))
 
 echo "=== Frozen IN-1K Eval: $EVAL_NAME | GPUs=$NPROC | Ckpt=$CKPT_PATH ==="
 

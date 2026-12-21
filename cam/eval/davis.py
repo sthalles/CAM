@@ -22,6 +22,7 @@ from PIL import Image
 from torchvision.transforms import functional as TF
 
 from cam.eval.setup import ModelConfig, load_model_and_context
+from cam.run.init import job_context
 
 try:
     from scipy.ndimage import binary_dilation, binary_erosion
@@ -270,51 +271,52 @@ def main() -> None:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    backbone, ctx = load_model_and_context(
-        ModelConfig(config_file=args.config_file, pretrained_weights=args.pretrained_weights),
-        output_dir=str(out_dir),
-    )
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    root = Path(args.data_root)
-    val_list = root / "ImageSets" / "2017" / "val.txt"
-    sequences = [line.strip() for line in val_list.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-    all_j: List[float] = []
-    all_f: List[float] = []
-    for seq in sequences:
-        img_dir = root / "JPEGImages" / "480p" / seq
-        ann_dir = root / "Annotations" / "480p" / seq
-        frames = sorted(img_dir.glob("*.jpg"))
-        annots = sorted(ann_dir.glob("*.png"))
-        j_list, f_list = evaluate_davis_sequence(
-            backbone=backbone,
-            frame_paths=frames,
-            annot_paths=annots,
-            autocast_dtype=ctx["autocast_dtype"],
-            device=device,
-            n_last_frames=args.n_last_frames,
-            size_mask_neighborhood=args.size_mask_neighborhood,
-            topk=args.topk,
-            temperature=args.temperature,
+    with job_context(output_dir=str(out_dir)):
+        backbone, ctx = load_model_and_context(
+            ModelConfig(config_file=args.config_file, pretrained_weights=args.pretrained_weights),
+            output_dir=str(out_dir),
         )
-        all_j.extend(j_list)
-        all_f.extend(f_list)
-        logger.info("DAVIS seq=%s: J=%.2f F=%.2f", seq, float(np.mean(j_list)), float(np.mean(f_list)))
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    j_mean = float(np.mean(all_j)) if all_j else 0.0
-    f_mean = float(np.mean(all_f)) if all_f else 0.0
-    jf_mean = 0.5 * (j_mean + f_mean)
-    results: Dict[str, float] = {"JF_m": jf_mean, "J_m": j_mean, "F_m": f_mean}
+        root = Path(args.data_root)
+        val_list = root / "ImageSets" / "2017" / "val.txt"
+        sequences = [line.strip() for line in val_list.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    csv_path = out_dir / "results-davis2017.csv"
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["JF_m", "J_m", "F_m"])
-        writer.writeheader()
-        writer.writerow({k: f"{v:.4f}" for k, v in results.items()})
-    with open(out_dir / "results.json", "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
-    logger.info("DAVIS 2017 Summary: %s (saved to %s)", results, csv_path)
+        all_j: List[float] = []
+        all_f: List[float] = []
+        for seq in sequences:
+            img_dir = root / "JPEGImages" / "480p" / seq
+            ann_dir = root / "Annotations" / "480p" / seq
+            frames = sorted(img_dir.glob("*.jpg"))
+            annots = sorted(ann_dir.glob("*.png"))
+            j_list, f_list = evaluate_davis_sequence(
+                backbone=backbone,
+                frame_paths=frames,
+                annot_paths=annots,
+                autocast_dtype=ctx["autocast_dtype"],
+                device=device,
+                n_last_frames=args.n_last_frames,
+                size_mask_neighborhood=args.size_mask_neighborhood,
+                topk=args.topk,
+                temperature=args.temperature,
+            )
+            all_j.extend(j_list)
+            all_f.extend(f_list)
+            logger.info("DAVIS seq=%s: J=%.2f F=%.2f", seq, float(np.mean(j_list)), float(np.mean(f_list)))
+
+        j_mean = float(np.mean(all_j)) if all_j else 0.0
+        f_mean = float(np.mean(all_f)) if all_f else 0.0
+        jf_mean = 0.5 * (j_mean + f_mean)
+        results: Dict[str, float] = {"JF_m": jf_mean, "J_m": j_mean, "F_m": f_mean}
+
+        csv_path = out_dir / "results-davis2017.csv"
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=["JF_m", "J_m", "F_m"])
+            writer.writeheader()
+            writer.writerow({k: f"{v:.4f}" for k, v in results.items()})
+        with open(out_dir / "results.json", "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=2)
+        logger.info("DAVIS 2017 Summary: %s (saved to %s)", results, csv_path)
 
 
 if __name__ == "__main__":

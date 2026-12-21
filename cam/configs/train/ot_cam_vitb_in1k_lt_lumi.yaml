@@ -62,7 +62,7 @@ gram:
   global_teacher_resize_antialias: false
   loss_weight_schedule: null
 train:
-  batch_size_per_gpu: 32
+  batch_size_per_gpu: 128
   dataset_path: ImageNetLTQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k
   data_config: null
   output_dir: /scratch/project_465003462/thalles/CAM/ot_cam_vitb_in1k_lt

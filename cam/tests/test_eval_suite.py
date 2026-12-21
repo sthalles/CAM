@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -23,6 +24,7 @@ from cam.eval.retrieval import (
 )
 from cam.eval.segmentation import (
     LinearSegHead,
+    build_ade20k_scheduler,
     compute_segmentation_metrics,
     sliding_window_inference,
     update_confusion_matrix,
@@ -31,6 +33,7 @@ from cam.eval.transfer import (
     DEFAULT_TRANSFER_DATASETS,
     SUPPORTED_TRANSFER_DATASETS,
     evaluate_linear_transfer_from_features,
+    make_transfer_eval_transform,
 )
 
 
@@ -65,6 +68,15 @@ def test_segmentation_metrics_and_sliding_window():
     logits = sliding_window_inference(img, _dummy_forward, crop_size=64, stride=32, num_classes=5)
     assert logits.shape == (1, 5, 96, 128)
     assert torch.isfinite(logits).all()
+
+    # Verify ADE20K WarmupOneCycleLR builds cleanly and preserves AdamW beta1=0.9
+    opt = torch.optim.AdamW(head.parameters(), lr=1e-3, betas=(0.9, 0.999), weight_decay=1e-3)
+    sched = build_ade20k_scheduler(opt, total_iters=20, warmup_iters=5, lr=1e-3)
+    for _ in range(10):
+        opt.step()
+        sched.step()
+    assert abs(opt.param_groups[0]["betas"][0] - 0.9) < 1e-6
+    assert opt.param_groups[0]["lr"] > 0.0
 
 
 def test_davis_label_propagation_and_jf_metrics():
@@ -154,9 +166,19 @@ def test_transfer_feature_eval_and_dataset_registry():
     assert abs(metrics["top1"] - 100.0) < 1e-4
     assert abs(metrics["mean_per_class"] - 100.0) < 1e-4
 
+    # Verify transfer eval transform converts grayscale (e.g. Caltech-101) PIL images to 3-channel RGB
+    gray_img = Image.new("L", (128, 128), color=128)
+    tensor = make_transfer_eval_transform()(gray_img)
+    assert tensor.shape == (3, 224, 224)
+    assert torch.isfinite(tensor).all()
+
 
 def test_eval_sbatch_scripts_use_small_g_and_scratch_outputs():
-    """All parameterized LUMI eval scripts target small-g, mount cam-env.sqsh, and write only to /scratch."""
+    """All parameterized LUMI eval scripts target small-g, use torchrun, mount cam-env.sqsh, and write to /scratch."""
+    common_env = (REPO_ROOT / "scripts/lumi/_common_env.sh").read_text(encoding="utf-8")
+    assert "cam-env.sqsh" in common_env
+    assert "SINGULARITYENV_MIOPEN_USER_DB_PATH=" in common_env
+
     expected_scripts = (
         "scripts/lumi/eval_in1k.sbatch",
         "scripts/lumi/eval_lt_splits.sbatch",
@@ -171,6 +193,9 @@ def test_eval_sbatch_scripts_use_small_g_and_scratch_outputs():
         assert path.exists(), f"Missing LUMI eval script: {rel_path}"
         content = path.read_text(encoding="utf-8")
         assert "#SBATCH --partition=small-g" in content, f"{rel_path} must target small-g"
-        assert "cam-env.sqsh" in content, f"{rel_path} must mount cam-env.sqsh"
+        assert "torch.distributed.run" in content, f"{rel_path} must launch via torch.distributed.run for job_context"
         assert "/scratch/project_465003462/thalles/CAM/eval/" in content, f"{rel_path} must output to /scratch"
-        assert "SINGULARITYENV_MIOPEN_USER_DB_PATH=" in content, f"{rel_path} must isolate MIOpen cache to /tmp"
+        uses_common = "_common_env.sh" in content
+        if not uses_common:
+            assert "cam-env.sqsh" in content, f"{rel_path} must mount cam-env.sqsh"
+            assert "SINGULARITYENV_MIOPEN_USER_DB_PATH=" in content, f"{rel_path} must isolate MIOpen cache to /tmp"

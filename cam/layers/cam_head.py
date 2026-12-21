@@ -54,11 +54,11 @@ class CAMHead(nn.Module):
         return x
 
 
-class ParametricDINOHead(nn.Module):
+class ParametricDINOHead(CAMHead):
     """Standard DINOv3 parametric projection head with learnable linear prototype weights.
 
-    Used strictly for the controlled Parametric DINOv3 baseline on the shared scaffold
-    while keeping `CAMHead` free of dead prototype parameters.
+    Subclasses `CAMHead` to reuse the exact projection MLP and L2-normalization while
+    keeping `CAMHead` itself free of dead prototype parameters.
     """
 
     def __init__(
@@ -71,32 +71,20 @@ class ParametricDINOHead(nn.Module):
         bottleneck_dim=256,
         mlp_bias=True,
     ):
-        super().__init__()
-        nlayers = max(nlayers, 1)
-        self.mlp = _build_mlp(
-            nlayers,
-            in_dim,
-            bottleneck_dim,
-            hidden_dim=hidden_dim,
+        super().__init__(
+            in_dim=in_dim,
+            out_dim=out_dim,
             use_bn=use_bn,
-            bias=mlp_bias,
+            nlayers=nlayers,
+            hidden_dim=hidden_dim,
+            bottleneck_dim=bottleneck_dim,
+            mlp_bias=mlp_bias,
         )
         self.last_layer = nn.Linear(bottleneck_dim, out_dim, bias=False)
 
-    def init_weights(self) -> None:
-        self.apply(self._init_weights)
-
-    def _init_weights(self, m):
-        if isinstance(m, nn.Linear):
-            trunc_normal_(m.weight, std=0.02)
-            if m.bias is not None:
-                nn.init.constant_(m.bias, 0)
-
     def forward(self, x, no_last_layer=False, only_last_layer=False):
-        if not only_last_layer:
-            x = self.mlp(x)
-            eps = 1e-6 if x.dtype == torch.float16 else 1e-12
-            x = nn.functional.normalize(x, dim=-1, p=2, eps=eps)
+        del only_last_layer
+        x = super().forward(x)
         if not no_last_layer:
             x = self.last_layer(x)
         return x

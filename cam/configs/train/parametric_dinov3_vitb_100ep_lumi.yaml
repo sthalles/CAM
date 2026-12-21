@@ -1,3 +1,6 @@
+# Reference config for ParametricDINOMetaArch on balanced ImageNet-1K (used for eval-only loading
+# and 10-step smoke verification). Do NOT launch 100ep/400ep balanced DINOv3 training from scratch
+# when prior IEEE TIP checkpoints/metrics are already available (see docs/EVAL_SUITE.md).
 MODEL:
   META_ARCHITECTURE: ParametricDINOMetaArch
   DEVICE: cuda

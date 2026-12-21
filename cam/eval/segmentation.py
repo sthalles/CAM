@@ -12,6 +12,7 @@ import argparse
 import csv
 import json
 import logging
+import os
 import random
 from pathlib import Path
 from typing import Callable, Dict, Tuple
@@ -86,9 +87,9 @@ class FrozenBackboneSegModel(nn.Module):
         )
         self.autocast_dtype = autocast_dtype
 
-    def forward(self, images: torch.Tensor) -> torch.Tensor:
+    def extract_features(self, images: torch.Tensor) -> Tuple[torch.Tensor, Tuple[int, int], Tuple[int, int]]:
         h, w = images.shape[-2:]
-        patch_size = getattr(self.backbone, "patch_size", 16)
+        patch_size = int(getattr(self.backbone, "patch_size", 16))
         pad_h = (patch_size - h % patch_size) % patch_size
         pad_w = (patch_size - w % patch_size) % patch_size
         if pad_h > 0 or pad_w > 0:
@@ -99,10 +100,35 @@ class FrozenBackboneSegModel(nn.Module):
             enabled=images.device.type == "cuda" and self.autocast_dtype != torch.float32,
         ):
             feat = self.backbone.get_intermediate_layers(images, n=1, reshape=True, norm=True)[0]
-        logits = self.head(feat.float(), output_size=images.shape[-2:])
-        if pad_h > 0 or pad_w > 0:
-            logits = logits[:, :, :h, :w]
+        return feat.float(), (int(images.shape[-2]), int(images.shape[-1])), (h, w)
+
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        feat, padded_hw, orig_hw = self.extract_features(images)
+        logits = self.head(feat, output_size=padded_hw)
+        if padded_hw != orig_hw:
+            logits = logits[:, :, : orig_hw[0], : orig_hw[1]]
         return logits
+
+
+def build_ade20k_scheduler(
+    optimizer: torch.optim.Optimizer,
+    total_iters: int,
+    warmup_iters: int,
+    lr: float,
+) -> WarmupOneCycleLR:
+    """Builds WarmupOneCycleLR matching `segmentation_config.yaml` (preserving AdamW beta1=0.9)."""
+    return WarmupOneCycleLR(
+        optimizer=optimizer,
+        total_steps=total_iters,
+        warmup_iters=warmup_iters,
+        warmup_ratio=1e-6,
+        max_lr=lr,
+        final_div_factor=float("inf"),
+        pct_start=0.0,
+        anneal_strategy="cos",
+        use_beta1=False,
+        update_momentum=False,
+    )
 
 
 def update_confusion_matrix(
@@ -304,7 +330,7 @@ def main() -> None:
     distributed.enable(overwrite=True)
     rank = distributed.get_rank()
     world_size = distributed.get_world_size()
-    local_rank = distributed.get_local_rank()
+    local_rank = int(os.environ.get("LOCAL_RANK", str(rank)))
     device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
 
     torch.manual_seed(args.seed + rank)
@@ -363,15 +389,11 @@ def main() -> None:
         betas=(0.9, 0.999),
         weight_decay=args.weight_decay,
     )
-    scheduler = WarmupOneCycleLR(
+    scheduler = build_ade20k_scheduler(
         optimizer=optimizer,
-        total_iter=args.total_iters,
+        total_iters=args.total_iters,
         warmup_iters=args.warmup_iters,
-        warmup_ratio=1e-6,
-        final_div_factor=float("inf"),
-        pct_start=0.0,
-        anneal_strategy="cos",
-        update_momentum=False,
+        lr=args.lr,
     )
     criterion = nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
 
@@ -388,14 +410,10 @@ def main() -> None:
             images = images.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
 
-            h, w = images.shape[-2:]
-            with torch.no_grad(), torch.amp.autocast(
-                device_type=device.type,
-                dtype=ctx["autocast_dtype"],
-                enabled=device.type == "cuda" and ctx["autocast_dtype"] != torch.float32,
-            ):
-                feat = seg_model.backbone.get_intermediate_layers(images, n=1, reshape=True, norm=True)[0]
-            logits = ddp_head(feat.float(), output_size=(h, w))
+            feat, padded_hw, orig_hw = seg_model.extract_features(images)
+            logits = ddp_head(feat, output_size=padded_hw)
+            if padded_hw != orig_hw:
+                logits = logits[:, :, : orig_hw[0], : orig_hw[1]]
             loss = criterion(logits, targets)
 
             optimizer.zero_grad(set_to_none=True)
