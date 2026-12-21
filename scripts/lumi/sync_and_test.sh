@@ -19,7 +19,7 @@ else
   git push -u origin "$BRANCH"
 fi
 
-timeout 45 ssh lumi "cd /project/project_465003462/thalles/CAM && \
+timeout 90 ssh lumi "cd /project/project_465003462/thalles/CAM && \
   git fetch origin && \
   git checkout '$BRANCH' && \
   git pull --ff-only origin '$BRANCH' && \
