@@ -38,7 +38,7 @@ from cam.data import (
 from cam.logging import MetricLogger, setup_logging
 from cam.train.cosine_lr_scheduler import CosineScheduler, linear_warmup_cosine_decay
 from cam.train.multidist_meta_arch import MultiDistillationMetaArch
-from cam.train.cam_meta_arch import CAMMetaArch
+from cam.train.cam_meta_arch import CAMMetaArch, ParametricDINOMetaArch
 
 assert torch.__version__ >= (2, 1)
 torch.backends.cuda.matmul.allow_tf32 = True  # pytorch 1.12 sets this to false by default
@@ -501,8 +501,10 @@ def do_train(cfg, model, resume=False):
             return
 
         if iteration % OFFICIAL_EPOCH_LENGTH == 0:
-            model.class_memory.show_memory_healthy_report()
-            model.patch_memory.show_memory_healthy_report()
+            if hasattr(model, "class_memory"):
+                model.class_memory.show_memory_healthy_report()
+            if hasattr(model, "patch_memory"):
+                model.patch_memory.show_memory_healthy_report()
 
         # Garbage collection (trigger manually so it happens on all ranks at the same time)
         if (iteration + 1) % 150 == 0:
@@ -628,7 +630,7 @@ def do_train(cfg, model, resume=False):
 
     # --- SAVE MEMORY EMBEDDINGS AS NUMPY ARRAYS ---
     # Only save on the main process to prevent file conflicts
-    if distributed.is_subgroup_main_process():
+    if distributed.is_subgroup_main_process() and hasattr(model, "class_memory") and hasattr(model, "patch_memory"):
 
         logger.info("Saving memory state to disk...")
         try:
@@ -687,6 +689,7 @@ def main(argv=None):
         )
     meta_arch = {
         "CAMMetaArch": CAMMetaArch,
+        "ParametricDINOMetaArch": ParametricDINOMetaArch,
         "MultiDistillationMetaArch": MultiDistillationMetaArch,
     }.get(cfg.MODEL.META_ARCHITECTURE, None)
     if meta_arch is None:

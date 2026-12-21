@@ -16,7 +16,7 @@ from cam.checkpointer import init_fsdp_model_from_checkpoint
 from cam.configs import get_default_config
 from cam.data import DataAugmentationDINO
 from cam.fsdp.ac_compile_parallelize import ac_compile_parallelize
-from cam.layers.cam_head import CAMHead
+from cam.layers.cam_head import CAMHead, ParametricDINOHead
 from cam.loss import CAMLoss, GramLoss, KoLeoLoss, KoLeoLossDistributed, iBOTPatchLoss
 from cam.models import build_model_from_cfg
 from cam.train.cosine_lr_scheduler import linear_warmup_cosine_decay
@@ -63,61 +63,7 @@ class CAMMetaArch(nn.Module):
         self.embed_dim = embed_dim  # D
         self.dino_out_dim = cfg.dino.head_n_prototypes
 
-        gm = cfg.global_memory
-        self.class_memory = Memory(
-                K=gm.memory_size,
-                partition_size=gm.partition_size,
-                num_tasks=gm.num_tasks,
-                out_dim=gm.head_bottleneck_dim,
-                target_update_size=gm.target_update_size,
-                routing_mode=gm.get("routing_mode", "dustbin_uot"),
-                eviction_mode=gm.get("eviction_mode", "clock"),
-                refinement_ratio=gm.refinement_ratio,
-                refinement_momentum=gm.refinement_momentum,
-                threshold_initial=gm.threshold_initial,
-                threshold_min=gm.get("threshold_min", 0.0),
-                threshold_max=gm.get("threshold_max", 0.99),
-                adapt_dustbin=gm.get("adapt_dustbin", gm.get("refinement_update", True)),
-                ot_eps=gm.get("ot_eps", 0.05),
-                ot_reg_m=gm.get("ot_reg_m", 0.5),
-                ot_iters=gm.get("ot_iters", 5),
-                ot_topk=gm.get("ot_topk", 16),
-                ot_slot_capacity=gm.get("ot_slot_capacity", 4.0),
-                max_age_multiplier=gm.get("max_age_multiplier", 4.0),
-                clock_hit_threshold=gm.get("clock_hit_threshold", 0.25),
-                apply_centroid_refinement=gm.get("apply_centroid_refinement", True),
-                skip_refined_insertion=gm.get("skip_refined_insertion", True),
-                refinement_update=gm.get("refinement_update", True),
-                k_winners=gm.get("k_winners", 5),
-            )
-
-        lm = cfg.local_memory
-        self.patch_memory = Memory(
-                K=lm.memory_size,
-                partition_size=lm.partition_size,
-                num_tasks=lm.num_tasks,
-                out_dim=lm.head_bottleneck_dim,
-                target_update_size=lm.target_update_size,
-                routing_mode=lm.get("routing_mode", "dustbin_uot"),
-                eviction_mode=lm.get("eviction_mode", "clock"),
-                refinement_ratio=lm.refinement_ratio,
-                refinement_momentum=lm.refinement_momentum,
-                threshold_initial=lm.threshold_initial,
-                threshold_min=lm.get("threshold_min", 0.0),
-                threshold_max=lm.get("threshold_max", 0.99),
-                adapt_dustbin=lm.get("adapt_dustbin", lm.get("refinement_update", True)),
-                ot_eps=lm.get("ot_eps", 0.05),
-                ot_reg_m=lm.get("ot_reg_m", 0.5),
-                ot_iters=lm.get("ot_iters", 5),
-                ot_topk=lm.get("ot_topk", 16),
-                ot_slot_capacity=lm.get("ot_slot_capacity", 4.0),
-                max_age_multiplier=lm.get("max_age_multiplier", 3.0),
-                clock_hit_threshold=lm.get("clock_hit_threshold", 0.25),
-                apply_centroid_refinement=lm.get("apply_centroid_refinement", True),
-                skip_refined_insertion=lm.get("skip_refined_insertion", True),
-                refinement_update=lm.get("refinement_update", True),
-                k_winners=lm.get("k_winners", 5),
-            )
+        self._build_memory_banks(cfg)
 
         logger.info("OPTIONS -- DINO")
         logger.info(f"OPTIONS -- DINO -- loss_weight: {cfg.dino.loss_weight}")
@@ -126,8 +72,9 @@ class CAMMetaArch(nn.Module):
         logger.info(f"OPTIONS -- DINO -- head_bottleneck_dim: {cfg.dino.head_bottleneck_dim}")
         logger.info(f"OPTIONS -- DINO -- head_hidden_dim: {cfg.dino.head_hidden_dim}")
         logger.info(f"OPTIONS -- DINO -- head_norm_last_layer: {cfg.dino.head_norm_last_layer}")
+        head_cls = self._get_head_class()
         cam_head_class = partial(
-            CAMHead,
+            head_cls,
             in_dim=embed_dim,
             out_dim=cfg.dino.head_n_prototypes,
             hidden_dim=cfg.dino.head_hidden_dim,
@@ -171,7 +118,7 @@ class CAMMetaArch(nn.Module):
         logger.info(f"OPTIONS -- IBOT -- head_hidden_dim: {cfg.ibot.head_hidden_dim}")
         logger.info(f"OPTIONS -- IBOT -- head_norm_last_layer: {cfg.ibot.head_norm_last_layer}")
         ibot_head_class = partial(
-            CAMHead,
+            head_cls,
             in_dim=embed_dim,
             out_dim=cfg.ibot.head_n_prototypes,
             hidden_dim=cfg.ibot.head_hidden_dim,
@@ -317,6 +264,72 @@ class CAMMetaArch(nn.Module):
                 f"OPTIONS -- global crops GRAM teacher resize antialias: {cfg.gram.global_teacher_resize_antialias}"
             )
 
+    def _get_head_class(self):
+        return CAMHead
+
+    def _build_memory_banks(self, cfg) -> None:
+        gm = cfg.global_memory
+        self.class_memory = Memory(
+            K=gm.memory_size,
+            partition_size=gm.partition_size,
+            num_tasks=gm.num_tasks,
+            out_dim=gm.head_bottleneck_dim,
+            target_update_size=gm.target_update_size,
+            routing_mode=gm.get("routing_mode", "dustbin_uot"),
+            eviction_mode=gm.get("eviction_mode", "clock"),
+            refinement_ratio=gm.refinement_ratio,
+            refinement_momentum=gm.refinement_momentum,
+            threshold_initial=gm.threshold_initial,
+            threshold_min=gm.get("threshold_min", 0.0),
+            threshold_max=gm.get("threshold_max", 0.99),
+            adapt_dustbin=gm.get("adapt_dustbin", gm.get("refinement_update", True)),
+            ot_eps=gm.get("ot_eps", 0.05),
+            ot_reg_m=gm.get("ot_reg_m", 0.5),
+            ot_iters=gm.get("ot_iters", 5),
+            ot_topk=gm.get("ot_topk", 16),
+            ot_slot_capacity=gm.get("ot_slot_capacity", 4.0),
+            max_age_multiplier=gm.get("max_age_multiplier", 4.0),
+            clock_hit_threshold=gm.get("clock_hit_threshold", 0.25),
+            apply_centroid_refinement=gm.get("apply_centroid_refinement", True),
+            skip_refined_insertion=gm.get("skip_refined_insertion", True),
+            refinement_update=gm.get("refinement_update", True),
+            k_winners=gm.get("k_winners", 5),
+        )
+
+        lm = cfg.local_memory
+        self.patch_memory = Memory(
+            K=lm.memory_size,
+            partition_size=lm.partition_size,
+            num_tasks=lm.num_tasks,
+            out_dim=lm.head_bottleneck_dim,
+            target_update_size=lm.target_update_size,
+            routing_mode=lm.get("routing_mode", "dustbin_uot"),
+            eviction_mode=lm.get("eviction_mode", "clock"),
+            refinement_ratio=lm.refinement_ratio,
+            refinement_momentum=lm.refinement_momentum,
+            threshold_initial=lm.threshold_initial,
+            threshold_min=lm.get("threshold_min", 0.0),
+            threshold_max=lm.get("threshold_max", 0.99),
+            adapt_dustbin=lm.get("adapt_dustbin", lm.get("refinement_update", True)),
+            ot_eps=lm.get("ot_eps", 0.05),
+            ot_reg_m=lm.get("ot_reg_m", 0.5),
+            ot_iters=lm.get("ot_iters", 5),
+            ot_topk=lm.get("ot_topk", 16),
+            ot_slot_capacity=lm.get("ot_slot_capacity", 4.0),
+            max_age_multiplier=lm.get("max_age_multiplier", 3.0),
+            clock_hit_threshold=lm.get("clock_hit_threshold", 0.25),
+            apply_centroid_refinement=lm.get("apply_centroid_refinement", True),
+            skip_refined_insertion=lm.get("skip_refined_insertion", True),
+            refinement_update=lm.get("refinement_update", True),
+            k_winners=lm.get("k_winners", 5),
+        )
+
+    def _init_memory_banks(self, device: torch.device) -> None:
+        self.class_memory.init_weights()
+        self.patch_memory.init_weights()
+        self.class_memory.to(device)
+        self.patch_memory.to(device)
+
     def _setup_distillation(self):
         logger.info(f"Performing distillation from {self.cfg.distillation.full_cfg_path}")
 
@@ -363,12 +376,8 @@ class CAMMetaArch(nn.Module):
         self.dino_loss.init_weights()
         self.ibot_patch_loss.init_weights()
 
-        self.class_memory.init_weights()
-        self.patch_memory.init_weights()
-
         device = next(self.student.parameters()).device
-        self.class_memory.to(device)
-        self.patch_memory.to(device)
+        self._init_memory_banks(device)
 
         self.model_ema.load_state_dict(self.student.state_dict())
         if self.has_gram_teacher:
@@ -966,3 +975,127 @@ class CAMMetaArch(nn.Module):
             catted = catted.narrow(dim=over_dim, start=0, length=global_batch_size)
 
         return catted.chunk(subgroup_size, dim=over_dim)[distributed.get_subgroup_rank()].clone()
+
+
+class ParametricDINOMetaArch(CAMMetaArch):
+    """Controlled Parametric DINOv3 baseline on the exact same ViT/RoPE/iBOT/KoLeo/FSDP2 scaffold.
+
+    Replaces the external Class/Patch Memory banks with learnable prototype linear layers
+    (`ParametricDINOHead`) and standard Sinkhorn-Knopp teacher centering.
+    """
+
+    def _get_head_class(self):
+        return ParametricDINOHead
+
+    def _build_memory_banks(self, cfg) -> None:
+        del cfg
+
+    def _init_memory_banks(self, device: torch.device) -> None:
+        del device
+
+    @torch.no_grad()
+    def get_teacher_output(
+        self,
+        images,
+        *,
+        upperbound,
+        mask_indices_list,
+        teacher_temp,
+        n_masked_patches_tensor,
+    ):
+        del upperbound
+        n_crops, B, _rgb, _H, _W = images.shape
+        images = images.flatten(0, 1)
+
+        backbone_out = self.teacher.backbone(images, is_training=True)
+        cls = backbone_out["x_norm_clstoken"]
+        reg = backbone_out["x_storage_tokens"]
+        ibot_patch = backbone_out["x_norm_patchtokens"]
+
+        buffer = torch.index_select(ibot_patch.flatten(0, 1), dim=0, index=mask_indices_list)
+        masked_patch_after_head = self.teacher.ibot_head(buffer)
+        cls_after_head = self.teacher.cam_head(cls)
+
+        cls_centered = self.dino_loss.sinkhorn_knopp_teacher(
+            cls_after_head, teacher_temp=teacher_temp
+        ).unflatten(0, (n_crops, B))
+        masked_patch_centered = self.ibot_patch_loss.sinkhorn_knopp_teacher(
+            masked_patch_after_head,
+            teacher_temp=teacher_temp,
+            n_masked_patches_tensor=n_masked_patches_tensor,
+        )
+
+        return {
+            "cls_pre_head": cls.unflatten(0, [n_crops, B]),
+            "reg_pre_head": reg.unflatten(0, [n_crops, B]),
+            "patch_pre_head": ibot_patch.unflatten(0, [n_crops, B]),
+            "cls_after_head": cls_after_head.unflatten(0, [n_crops, B]),
+            "cls_centered": cls_centered,
+            "masked_patch_centered": masked_patch_centered,
+            "masked_patch_after_head": masked_patch_after_head,
+        }
+
+    def compute_losses(
+        self,
+        *,
+        teacher_global,
+        student_global,
+        student_local,
+        gram_global,
+        masks,
+        mask_indices_list,
+        masks_weight,
+        iteration,
+        teacher_temp,
+        image_targets,
+    ):
+        del gram_global, teacher_temp, image_targets
+        n_global_crops = student_global["cls_after_head"].shape[0]
+        n_local_crops = student_local["cls_after_head"].shape[0]
+        loss_dict = {}
+        loss_accumulator = 0.0
+
+        dino_global_terms = (
+            n_global_crops * (n_global_crops - 1) if self.dino_global_ignore_diagonal else n_global_crops**2
+        )
+        dino_local_terms = n_global_crops * n_local_crops
+        dino_global_scale = dino_global_terms / (dino_global_terms + dino_local_terms)
+        dino_local_scale = dino_local_terms / (dino_global_terms + dino_local_terms)
+        koleo_scale = n_global_crops
+
+        dino_local_crops_loss = self.dino_loss(
+            student_logits=student_local["cls_after_head"],
+            teacher_probs=teacher_global["cls_centered"],
+        )
+        loss_dict["dino_local_crops_loss"] = dino_local_crops_loss
+
+        if self.cfg.dino.reweight_dino_local_loss:
+            local_weight = self.dino_local_loss_schedule[iteration]
+        else:
+            local_weight = 1.0
+        loss_dict["dino_local_loss_weight"] = local_weight
+        loss_accumulator += self.dino_loss_weight * dino_local_scale * local_weight * dino_local_crops_loss
+
+        dino_global_crops_loss = self.dino_loss(
+            student_logits=student_global["cls_after_head"],
+            teacher_probs=teacher_global["cls_centered"],
+            ignore_diagonal=self.dino_global_ignore_diagonal,
+        )
+        loss_dict["dino_global_crops_loss"] = dino_global_crops_loss
+        loss_accumulator += self.dino_loss_weight * dino_global_scale * dino_global_crops_loss
+
+        koleo_loss = sum(self.koleo_loss(x) for x in student_global["cls_pre_head"]) / n_global_crops
+        loss_dict["koleo_loss"] = koleo_loss
+        loss_accumulator += self.dino_koleo_loss_weight * koleo_scale * koleo_loss
+
+        ibot_patch_loss = self.ibot_patch_loss.forward_masked(
+            student_global["masked_patch_after_head"],
+            teacher_global["masked_patch_centered"],
+            student_masks_flat=masks,
+            n_masked_patches=mask_indices_list.shape[0],
+            masks_weight=masks_weight,
+        )
+        loss_dict["ibot_loss"] = ibot_patch_loss
+        loss_accumulator += self.ibot_loss_weight * ibot_patch_loss
+
+        return loss_accumulator, loss_dict
