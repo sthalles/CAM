@@ -62,23 +62,28 @@ def test_quix_dataset_string_parsing():
     assert kw_sk["skew_classes"] == 100 and kw_sk["skew_factor"] == 10 and kw_sk["skew_seed"] == 3
 
 
-def test_lumi_nonuniform_configs_schedulers_and_storage_lean_checkpointing():
-    """ImageNet-LT and Frequency-Skewed LUMI configs parse cleanly and avoid per-epoch checkpoint bloat."""
+def test_all_lumi_configs_schedulers_and_storage_lean_checkpointing():
+    """Every LUMI config under cam/configs/train/*lumi*.yaml builds valid schedulers and avoids per-epoch checkpoint bloat."""
     default_cfg = get_default_config()
-    for rel_path, expected_iters in (
-        ("cam/configs/train/ot_cam_vitb_in1k_lt_lumi.yaml", 400 * 113),
-        ("cam/configs/train/ot_cam_vitb_in1k_skewed_lumi.yaml", 100 * 1250),
-    ):
-        cfg = OmegaConf.merge(default_cfg, OmegaConf.load(REPO_ROOT / rel_path))
+    lumi_configs = sorted((REPO_ROOT / "cam/configs/train").glob("*lumi*.yaml"))
+    assert len(lumi_configs) >= 3, f"Expected >= 3 LUMI configs, found {lumi_configs}"
+
+    for cfg_path in lumi_configs:
+        cfg = OmegaConf.merge(default_cfg, OmegaConf.load(cfg_path))
         schedules = build_schedulers(cfg)
-        assert len(schedules) == 5
-        assert len(schedules[0].schedule) == expected_iters
+        assert len(schedules) == 5, f"Unexpected scheduler count in {cfg_path.name}"
+        expected_iters = cfg.optim.epochs * cfg.train.OFFICIAL_EPOCH_LENGTH
+        assert len(schedules[0].schedule) == expected_iters, f"Schedule length mismatch in {cfg_path.name}"
         cls_, _ = _parse_dataset_str(cfg.train.dataset_path)
-        assert cls_.__name__ == "ImageNetQuix"
-        # Ensure we never save a separate full checkpoint every single epoch
-        assert cfg.checkpointing.period > cfg.train.OFFICIAL_EPOCH_LENGTH
-        assert cfg.checkpointing.max_to_keep == 1
-        assert cfg.checkpointing.keep_every >= 20 * cfg.train.OFFICIAL_EPOCH_LENGTH
+        assert cls_.__name__ == "ImageNetQuix", f"Unexpected dataset in {cfg_path.name}"
+        # Mechanically forbid per-epoch full DCP checkpoint bloat across all LUMI configs
+        assert cfg.checkpointing.period > cfg.train.OFFICIAL_EPOCH_LENGTH, (
+            f"{cfg_path.name}: checkpointing.period must exceed 1 epoch to prevent storage bloat"
+        )
+        assert cfg.checkpointing.max_to_keep == 1, f"{cfg_path.name}: max_to_keep must be 1"
+        assert cfg.checkpointing.keep_every >= 20 * cfg.train.OFFICIAL_EPOCH_LENGTH, (
+            f"{cfg_path.name}: keep_every must be >= 20 epochs"
+        )
 
 
 def test_fsdp_reshard_policy_matches_sharding_strategy():

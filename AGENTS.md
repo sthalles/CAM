@@ -16,4 +16,5 @@ Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agent
 
 ## Cluster & Workflow Notes
 
-- LUMI cluster (GitHub-synced deploy via `scripts/lumi/sync_and_test.sh`, `cam-env.sqsh` container, `dev-g`/`small-g`/`standard-g` allocations, `quixdata` datasets, multi-node hang bisection): see `docs/LUMI.md`.
+- **Execution priority**: P0 Experiments (launch unblocked training first) -> P1 Evaluations -> P2 Writing (only after experiments and evals complete).
+- **LUMI cluster** (GitHub-synced deploy via `scripts/lumi/sync_and_test.sh`, `cam-env.sqsh` overlay, `dev-g`/`small-g`/`standard-g` partitions, `IN1k` `quixdata` layout, `check_jobs.sh` status & transient-fault auto-resume, multi-node hang bisection): see `docs/LUMI.md`.

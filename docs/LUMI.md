@@ -27,7 +27,7 @@ Instead of a bare conda/venv directory on Lustre, we layer a compressed read-onl
    ```
    Provides native `/opt/venv/bin/python` with **PyTorch 2.11 + ROCm 7.2 + torchvision 0.26** and LUMI Slingshot/RCCL bindings via `module load Local-LAIF lumi-aif-singularity-bindings/1.0.1`.
 2. **Overlay (`cam-env.sqsh`)**:
-   Built once via [build_env.sh](../scripts/lumi/build_env.sh), which creates a temporary venv on `/scratch`, installs `quixdata` (`https://github.com/mariuaas/quixdata`) and CAM's extra Python dependencies (`omegaconf`, `ftfy`, `regex`, `scikit-learn`, `submitit`, `termcolor`, `torchmetrics`, `psutil`, `pytest`, `scipy`, `pandas`), packs it with `mksquashfs` into a single 72 MB file at `/project/project_465003462/thalles/cam-env.sqsh`, and removes the temporary build directory.
+   Built once via [build_env.sh](../scripts/lumi/build_env.sh), which creates a temporary venv on `/scratch`, installs `quixdata` (`https://github.com/mariuaas/quixdata`) and CAM's extra Python dependencies (`omegaconf`, `ftfy`, `regex`, `scikit-learn`, `submitit`, `termcolor`, `torchmetrics`, `psutil`, `pytest`, `scipy`, `pandas`, `ruff`, `mypy`), packs it with `mksquashfs` into a single file at `/project/project_465003462/thalles/cam-env.sqsh`, and removes the temporary build directory. Rebuild only when no active SLURM jobs have `cam-env.sqsh` mounted.
 3. **Runtime mounting**:
    Every job mounts the overlay into the container and appends its `site-packages` to `PYTHONPATH` **without** replacing the container's `/opt/venv/bin/python`:
    ```bash
@@ -59,9 +59,13 @@ If a multi-node job stalls mid-training, bisect in **2 steps** before tuning ind
 2. **Inspect collective order and CUDA streams**: run with `--export=ALL,SINGULARITYENV_NCCL_DEBUG=INFO,SINGULARITYENV_NCCL_DEBUG_SUBSYS=COLL` and verify every rank issues identical `(op, count)` sequences without multiple unsynchronized CUDA streams sharing one RCCL communicator.
 
 ### Operational Gotchas
-- Always wrap non-interactive remote SSH checks with `timeout 15` so a dropped socket never hangs a session.
+- Always wrap non-interactive remote SSH checks with `timeout 15` so a dropped socket never hangs a session. Use `bash scripts/lumi/check_jobs.sh` to inspect running jobs, recent `sacct` exits, and latest training steps in one SSH call.
 - Avoid recursive `find` or `grep -r` across shared Lustre `/project` or `/scratch` directories (use targeted `ls`).
 - Strictly read-only outside `/project/project_465003462/thalles/` and `/scratch/project_465003462/thalles/`.
+- **`IN1k` `quixdata` layout**: `train.idx.json` is shuffled across classes (never synset-sorted) and each shard value holds ~75K entries — inspect via `len()`/top-level keys only (never dump values to stdout). `lt_train.json` (115,846) and `lt_val.json` (20,000) are JSON lists of sample keys living inside `train_*.tar`, mapped to class IDs `0..999` via `synset_match.json`.
+- **Smoke evals vs. full evals**: When `small-g` queues in `(Priority)`, run short (<25 min) eval smoke tests on `dev-g` (`--partition=dev-g`); use `small-g` for full multi-hour evaluations.
+- **Transient node CXI aborts & auto-resume**: Multi-node `standard-g` jobs running 8h+ can hit a transient single-node CXI `SIGABRT`. Resubmitting `train_cam.sbatch` with the same `RUN_NAME` auto-resumes cleanly from the latest `ckpt/<iter>`.
+- **Storage-lean checkpointing**: Keep `checkpointing.max_to_keep: 1` and sparse `period`/`keep_every` (never per-epoch full DCP checkpoints); enforced across all `*lumi*.yaml` configs by `cam/tests/test_configs_and_schedulers.py`.
 - For 1-epoch `dev-g` smoke runs, always pair `optim.epochs=1` with `optim.warmup_epochs=0` and `teacher.warmup_teacher_temp_epochs=1`.
 
 ---

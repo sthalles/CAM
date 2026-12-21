@@ -23,7 +23,7 @@ set -euo pipefail
 python -m venv --system-site-packages '$BUILD_DIR/cam-env'
 source '$BUILD_DIR/cam-env/bin/activate'
 pip install --quiet --no-build-isolation --no-deps '$QUIX_SRC'
-pip install --quiet omegaconf ftfy regex scikit-learn submitit termcolor torchmetrics psutil pytest scipy pandas
+pip install --quiet omegaconf ftfy regex scikit-learn submitit termcolor torchmetrics psutil pytest scipy pandas ruff mypy
 python -c 'import torch, torchvision, omegaconf, quixdata; print(\"OK:\", torch.__version__, torchvision.__version__, quixdata.QuixDataset)'
 "
 
