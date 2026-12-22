@@ -238,6 +238,12 @@ def make_data_loader(
     )
 
     logger.info("using PyTorch data loader")
+    loader_kwargs: dict[str, Any] = {}
+    if num_workers >= 8 and batch_size >= 256:
+        # Avoid 2x host-RAM blowup when many workers each prefetch huge multi-crop batches;
+        # num_workers >= 8 already buffers >= 8 full batches ahead of the GPU at prefetch_factor=1.
+        loader_kwargs["prefetch_factor"] = 1
+
     data_loader = torch.utils.data.DataLoader(
         dataset,
         sampler=sampler,
@@ -248,6 +254,7 @@ def make_data_loader(
         persistent_workers=persistent_workers,
         collate_fn=collate_fn,
         worker_init_fn=worker_init_fn,
+        **loader_kwargs,
     )
 
     try:
