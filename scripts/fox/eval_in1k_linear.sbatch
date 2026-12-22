@@ -13,7 +13,7 @@
 #SBATCH --cpus-per-task=24
 #SBATCH --mem=64G
 #SBATCH --gres=gpu:rtx_3090:4
-#SBATCH --time=14:00:00
+#SBATCH --time=20:00:00
 #SBATCH --output=runs/slurm_linprobe_%x_%j.log
 
 set -euo pipefail
@@ -78,7 +78,7 @@ torchrun --nproc_per_node="${NPROC}" --master_port="${PORT_LIN}" -m cam.eval.lin
   train.num_workers=5 \
   train.epochs=10 \
   train.epoch_length=1250 \
-  train.resume=false \
+  train.resume=true \
   eval.batch_size=256 \
   eval.num_workers=5 \
   output_dir="${LIN_OUT}"
