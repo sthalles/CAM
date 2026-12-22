@@ -209,6 +209,13 @@ class ImageNetQuix(Dataset):
                 skew_seed=self.skew_seed,
             )
 
+        # Free the 1.28M-entry NamedTuple list before DataLoader forks workers to prevent
+        # multi-GB copy-on-write RSS bloat (resolve compact int64 targets first if synset_match exists).
+        if self._base_targets is None and (Path(self.root) / "synset_match.json").is_file():
+            self._resolve_base_targets()
+        if self._base_targets is not None:
+            self._entries = []
+
     def _resolve_base_targets(self) -> np.ndarray:
         """Return int64 class IDs for every sample in the underlying QuixDataset without decoding JPEGs."""
         if self._base_targets is not None:
