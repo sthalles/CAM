@@ -259,12 +259,12 @@ class Memory(BaseMemory):
         self.last_count_refined.fill_(float(refined_mask.sum().item()))
         self.last_mean_insertion_prob.fill_(float(q_dustbin.mean().item()))
 
-        # 3. Slow scalar Dustbin Potential adaptation
+        # 3. Slow scalar Dustbin Potential adaptation (unbounded log-domain potential;
+        # +log(k_ot) in solve_dustbin_uot keeps tau_ins naturally calibrated to cosine scale)
         if self.adapt_dustbin:
             observed_refine_rate = (1.0 - q_dustbin).mean()
             delta = self.dustbin_adapt_rate * (observed_refine_rate - self.refinement_ratio)
-            new_tau = torch.clamp(self.dustbin_threshold + delta, self.threshold_min, self.threshold_max)
-            self.dustbin_threshold.copy_(new_tau)
+            self.dustbin_threshold.add_(delta)
 
         if not self.skip_refined_insertion:
             return torch.ones(B, dtype=torch.bool, device=device)

@@ -262,7 +262,7 @@ def test_dustbin_uot_entropy_offset_prevents_late_training_saturation():
 
     tau_final = mem.dustbin_threshold.item()
     refine_frac = mem.last_count_refined.item() / 32.0
-    assert tau_final < 1.04, f"tau_ins pinned at ceiling ({tau_final:.4f})"
+    assert 0.85 <= tau_final <= 1.05, f"Expected tau_ins to self-calibrate on cosine scale, got {tau_final:.4f}"
     assert 0.10 <= refine_frac <= 0.55, (
         f"Expected controlled refinement near 0.30, got {refine_frac:.2%} (tau={tau_final:.4f})"
     )
