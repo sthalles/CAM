@@ -45,3 +45,9 @@ _Avoid_: Infinite retention
 **Partitioned Sinkhorn-Knopp Loss**:
 The multi-task (`num_tasks = 8`) random-partitioned Sinkhorn-Knopp self-distillation objective used for DINO and iBOT gradient updates, retained separately from **Dustbin Unbalanced Optimal Transport** routing to prevent mode collapse.
 _Avoid_: Full-bank loss
+
+## Controlled Baselines
+
+**MaSSL++**:
+The controlled **Passive FIFO** non-parametric memory baseline that upgrades MaSSL (Silva et al., ICML 2024) onto the exact shared OT-CAM / DINOv3 scaffold (`routing_mode: fifo`, `eviction_mode: fifo` in both banks), differing from OT-CAM solely by omitting **Dustbin UOT** routing, **Transport-Weighted Centroid Refinement**, and **OT-Load Clock Eviction**. Relative to ICML 2024 MaSSL (`[CLS]`-only FIFO queue with plain softmax over stochastic blocks on classic ViT), **MaSSL++** adds: (1) a second FIFO **Patch Memory** (`K_L = 32,768`, `B_L = 512`) with masked patch prediction (iBOT) and a dedicated patch head; (2) 3-iteration **Partitioned Sinkhorn-Knopp Loss** (`num_tasks = 8`) plus **KoLeo** regularization (`weight = 0.1`); and (3) the DINOv3 ViT-B/16 backbone and optimization recipe (RoPE, LayerScale, `drop_path = 0.1`, `2G@224 + 8L@96` multi-crop, AdamW `lr = 1e-3` with warmup and `layerwise_decay = 0.9`).
+_Avoid_: Plain MaSSL (when referring to the upgraded dual-memory baseline), MaSSL-v2

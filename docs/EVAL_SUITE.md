@@ -19,7 +19,19 @@ Cross-checked against repository root artifacts ([config.yaml](../config.yaml), 
 | **Class Memory** | Parametric `last_layer` (`65,536 × 256`) | Heuristic AIAD (`K=65,536`, `B_upd=512`, `rho=0.15`, `mu=0.92`, `dedup_threshold=0.95`) | Dustbin UOT + Clock (`K=65,536`, `B_upd=512`, `rho=0.30`, `mu=0.92`, `max_age_mult=4.0`, no dead `last_layer`) | Eliminates 67.1M dead head weights, hard 15% cap, 8-partition sensing blind spot, and obsolete dedup fields. |
 | **Patch Memory** | Parametric `last_layer` (`65,536 × 256`) | `K=8,192`, `B_upd=64`, `partition=512`, `rho=0.15`, `mu=0.90` | `K=32,768–65,536`, `B_upd=512–1,024`, `partition=1,024–2,048`, `mu=0.75–0.85`, `max_age_mult=2.0–3.0` | **Root cause of dense regression:** 8× smaller Patch Memory vocabulary & 8–16× lower update rate caused NYU Depth & ADE20K drop. |
 
-### 1.2 Existing Reference Numbers (Reuse — Do Not Re-Run Balanced DINOv3 From Scratch)
+### 1.2 Controlled `MaSSL++` (Passive FIFO) Baseline Specification
+
+Our controlled Passive FIFO runs (`fifo_vitb_100ep`, `fifo_vitb_in1k_skewed`, `fifo_in1k_lt`) are designated **`MaSSL++`** — ICML 2024 MaSSL (`paper/5407_Learning_from_Memory_Non_.pdf`) upgraded onto the exact shared OT-CAM / DINOv3 scaffold so that **`MaSSL++` vs. `OT-CAM` isolates memory routing and eviction with zero architectural or loss confounds**:
+
+| Component | Original **MaSSL** (ICML 2024) | **`MaSSL++`** (Controlled Passive FIFO Baseline) |
+|---|---|---|
+| **Class Memory (`[CLS]`)** | Non-parametric FIFO queue (`K = 65,536`, 256-d $\ell_2$-normalized) | Identical FIFO queue (`K_G = 65,536`, `B_G = 512`, `routing_mode=fifo`, `eviction_mode=fifo`) |
+| **Patch Memory (iBOT MIM)** | *None* (`[CLS]` token only) | **Added**: 32K FIFO Patch Memory (`K_L = 32,768`, `B_L = 512`, `partition_size = 1,024`) + separate iBOT head (`mask_prob = 0.5`, `mask_ratio = [0.1, 0.5]`, weight `1.0`) |
+| **Target Normalization & Regularizers** | Plain sharpened `softmax(cos / tau_t)` over random blocks (`N_b = 16,384`); no Sinkhorn, no KoLeo | **Added**: 3-iteration **Partitioned Sinkhorn-Knopp** (`num_tasks = 8`, `partition_size = 4,096` global / `1,024` patch) + **KoLeo** (`weight = 0.1`) |
+| **Backbone & Multi-Crop** | Classic ViT-B/16 (learned abs pos-emb), `2×224 + 10×96`, AdamW `lr = 1e-5` (no warmup) | **Upgraded**: DINOv3 ViT-B/16 (RoPE `base=100`, `LayerScale = 1e-5`, `drop_path = 0.1`), `2×224 + 8×96`, AdamW `lr = 1e-3` (10-ep warmup, `layerwise_decay = 0.9`, `patch_embed_lr_mult = 0.2`, `clip_grad = 3.0`) |
+| **Difference vs. OT-CAM** | — | **Only** `fifo/fifo` vs. OT-CAM's **Dustbin UOT** routing, **Transport-Weighted Centroid Refinement**, and **OT-Load Clock Eviction** |
+
+### 1.3 Existing Reference Numbers (Reuse — Do Not Re-Run Balanced DINOv3 From Scratch)
 
 Per project compute policy, **do not launch Standard Parametric DINOv3 balanced ImageNet-1K 100-epoch or 400-epoch pre-training from scratch** — reference results are already recorded from the prior IEEE TIP runs (and checkpoints can be evaluated directly if any extra metric is needed):
 
@@ -30,17 +42,17 @@ Per project compute policy, **do not launch Standard Parametric DINOv3 balanced 
   - 400 ep: IN-1K `81.0 / 79.3`, ADE20K `mIoU = 38.46`, NYU Depth `a1=0.755, abs_rel=0.177, rmse=0.550`, DAVIS `61.5`.
 - **Exception (new regime never run before)**: `ParametricDINOMetaArch` IS run on **ImageNet-LT** (`dinov3_in1k_lt`, 45,200 steps on `small-g`, ~140 GPU-hours) because no prior DINOv3 ImageNet-LT checkpoint exists.
 
-### 1.3 Prior Checkpoints Registry (Check Before Launching Any Baseline)
+### 1.4 Prior Checkpoints Registry (Check Before Launching Any Baseline)
 
-| Baseline Model | Regime / Schedule | Paper/Log Metrics Available? | LUMI `/scratch` Checkpoint Path |
+| Baseline Model | Regime / Schedule | Paper/Log Metrics Available? | Checkpoint Location |
 |---|---|---|---|
-| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 100 ep | Yes (IN-1K, ROx/RPar, DAVIS, Copydays, ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_100ep.pth` |
-| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 400 ep | Yes (Full suite incl. NYU Depth & ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_400ep.pth` |
+| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 100 ep | Yes (IN-1K `79.1 / 76.9`, ROx/RPar, DAVIS, Copydays, ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_100ep.pth` |
+| **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 400 ep | Yes (IN-1K `80.8 / 78.8`, Full suite incl. NYU Depth & ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_400ep.pth` |
 | **Prior IEEE TIP CAM ViT-B/16** | Balanced IN-1K, 100 / 400 ep | Yes (`logs/`, IEEE TIP PDF) | *Optional — pending user confirmation* |
-| **Passive FIFO ViT-B/16** | Balanced IN-1K, 100 ep | Running on LUMI (`fifo_vitb_100ep`) | `/scratch/project_465003462/thalles/CAM/fifo_vitb_100ep/` |
-| **Passive FIFO ViT-B/16** | Balanced IN-1K, 400 ep | No (only 50ep in prior paper) | *Pending confirmation / Ticket 08* |
+| **MaSSL++ (Passive FIFO) ViT-B/16** | Balanced IN-1K, 100 ep | Complete (k-NN `78.08 / 78.09%`; Linear running on Fox `4645868`) | LUMI `/scratch/.../fifo_vitb_100ep/`, Fox `checkpoints/fifo_vitb_100ep/`, Local `experiments/fifo_vitb_100ep/` |
+| **MaSSL++ (Passive FIFO) ViT-B/16** | Balanced IN-1K, 400 ep | No (only 50ep in prior paper) | *Pending confirmation / Ticket 08* |
 
-### 1.4 Editorial & Protocol Mismatches Logged for ICML Manuscript
+### 1.5 Editorial & Protocol Mismatches Logged for ICML Manuscript
 
 1. **Transfer Learning Dataset Mismatch**: Prior Section V-D prose listed `SUN397 [35]`, whereas Table IV reported **Food** (`CUB, Aircraft, Caltech, Pets, DTD, Food, Flowers, Cars`). `cam/eval/transfer.py` explicitly supports all 8 Table IV datasets (`Food-101` cited as Bossard et al., ECCV 2014) **plus** optional `SUN397` so the final table and prose match 1-to-1.
 2. **Dense Evaluation Protocol Parity**:
