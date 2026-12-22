@@ -76,13 +76,19 @@ def test_all_lumi_configs_schedulers_and_storage_lean_checkpointing():
         assert len(schedules[0].schedule) == expected_iters, f"Schedule length mismatch in {cfg_path.name}"
         cls_, _ = _parse_dataset_str(cfg.train.dataset_path)
         assert cls_.__name__ == "ImageNetQuix", f"Unexpected dataset in {cfg_path.name}"
-        # Mechanically forbid per-epoch full DCP checkpoint bloat across all LUMI configs
+        # Mechanically forbid checkpoint/eval storage bloat across all LUMI configs
         assert cfg.checkpointing.period > cfg.train.OFFICIAL_EPOCH_LENGTH, (
             f"{cfg_path.name}: checkpointing.period must exceed 1 epoch to prevent storage bloat"
         )
         assert cfg.checkpointing.max_to_keep == 1, f"{cfg_path.name}: max_to_keep must be 1"
-        assert cfg.checkpointing.keep_every >= 20 * cfg.train.OFFICIAL_EPOCH_LENGTH, (
-            f"{cfg_path.name}: keep_every must be >= 20 epochs"
+        assert cfg.checkpointing.keep_every > expected_iters, (
+            f"{cfg_path.name}: keep_every must exceed total_iters ({expected_iters}) to avoid permanent 2 GB DCP copies"
+        )
+        assert expected_iters % cfg.evaluation.eval_period_iterations == 0, (
+            f"{cfg_path.name}: eval_period_iterations must divide total_iters ({expected_iters}) so final teacher ckpt saves"
+        )
+        assert expected_iters // cfg.evaluation.eval_period_iterations <= 2, (
+            f"{cfg_path.name}: keep at most 2 eval teacher snapshots (midpoint + final) to save LUMI storage"
         )
 
 

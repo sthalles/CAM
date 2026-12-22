@@ -174,7 +174,7 @@ crops:
   - 0.225
   teacher_to_student_resolution_scale: 1.0
 evaluation:
-  eval_period_iterations: 11300
+  eval_period_iterations: 22600
   low_freq_every: 5
   config_files:
     high_freq: benchmark_high_frequency.yaml
@@ -182,7 +182,7 @@ evaluation:
 checkpointing:
   period: 4520
   max_to_keep: 1
-  keep_every: 22600
+  keep_every: 99999999999999999
 global_memory:
   routing_mode: dustbin_uot
   eviction_mode: clock

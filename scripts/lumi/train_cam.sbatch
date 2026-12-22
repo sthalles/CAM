@@ -67,3 +67,12 @@ srun --ntasks-per-node=1 --cpus-per-task=56 --gpus-per-node=8 bash -c "
         $*
     \"
 "
+
+# Storage hygiene: once training completes cleanly and a final teacher checkpoint exists,
+# remove the multi-GB FSDP2 resume shards (ckpt/) unless KEEP_FINAL_CKPT=1.
+if [ "${KEEP_FINAL_CKPT:-0}" != "1" ] && [ -d "$OUT/ckpt" ]; then
+  if [ -n "$(find "$OUT/eval" -name 'teacher_checkpoint.pth' -size +1M 2>/dev/null | head -n 1)" ]; then
+    echo "=== Pruning FSDP2 resume shards ($OUT/ckpt) after clean completion ==="
+    rm -rf "$OUT/ckpt"
+  fi
+fi
