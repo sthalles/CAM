@@ -28,7 +28,7 @@ shift 2
 HOST_PROJECT_ROOT="/cluster/projects/nn8104k/homes/silvatha/methods/CAM"
 CONTAINER_MOUNT_POINT="/cam"
 CONTAINER_PATH="/cluster/projects/nn8104k/homes/silvatha/container/pytorch_25.12-py3.sif"
-VENV_PATH="/cluster/work/projects/nn8104k/silvatha/pt2"
+VENV_PATH="/cluster/projects/nn8104k/homes/silvatha/cam_venv"
 HOST_DATAPATH="/cluster/projects/nn8104k/data"
 OUT_DIR="/cluster/work/projects/nn8104k/silvatha/methods/ot_cam/${RUN_NAME}"
 LIBFABRIC_PATH="/opt/cray/libfabric/1.22.0/lib64"
@@ -59,6 +59,7 @@ srun apptainer exec --nv \
   --bind "${LIBFABRIC_PATH}:/usr/lib64" \
   --bind "${SCONTROL_PATH}:/usr/bin/scontrol" \
   -B "${HOST_PROJECT_ROOT}:${CONTAINER_MOUNT_POINT}" \
+  -B "${VENV_PATH}:${VENV_PATH}" \
   -B "${HOST_DATAPATH}:/dataset" \
   -B /cluster/work/projects/nn8104k \
   --pwd "${CONTAINER_MOUNT_POINT}" \
