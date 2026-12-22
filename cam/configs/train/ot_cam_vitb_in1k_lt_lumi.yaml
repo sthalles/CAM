@@ -118,7 +118,7 @@ teacher:
   final_momentum_teacher: 1
   warmup_teacher_temp: 0.04
   teacher_temp: 0.07
-  warmup_teacher_temp_epochs: 120
+  warmup_teacher_temp_epochs: 240
   in_chans: 3
 distillation:
   enabled: false
@@ -130,16 +130,16 @@ hrft:
   enabled: false
   checkpoint_path: ''
 optim:
-  epochs: 400
+  epochs: 800
   optimizer: adamw
   weight_decay: 0.04
   weight_decay_end: 0.4
   lr: 0.001
-  warmup_epochs: 40
+  warmup_epochs: 80
   min_lr: 1.0e-06
   schedule_trunc_extra: 0.0
   clip_grad: 3.0
-  freeze_last_layer_epochs: 4
+  freeze_last_layer_epochs: 8
   scaling_rule: sqrt_wrt_1024
   patch_embed_lr_mult: 0.2
   cam_head_wd_multiplier: 1.0
@@ -174,13 +174,13 @@ crops:
   - 0.225
   teacher_to_student_resolution_scale: 1.0
 evaluation:
-  eval_period_iterations: 22600
+  eval_period_iterations: 45200
   low_freq_every: 5
   config_files:
     high_freq: benchmark_high_frequency.yaml
     low_freq: benchmark_low_frequency.yaml
 checkpointing:
-  period: 4520
+  period: 9040
   max_to_keep: 1
   keep_every: 99999999999999999
 global_memory:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controlled ImageNet-LT (400 epochs, 45,200 steps, global BS=1,024) pre-training
+# Controlled ImageNet-LT (800 epochs, 90,400 steps, global BS=1,024) pre-training
 # and automatic Many/Medium/Few-shot frozen evaluation on Fox (ec35 / accel).
 #
 # Usage:
@@ -71,7 +71,7 @@ torchrun --nproc_per_node="${NPROC}" --master_port="${PORT_TRAIN}" -m cam.train.
   ${EXTRA_AC[@]+"${EXTRA_AC[@]}"} \
   "$@"
 
-# Locate final teacher checkpoint (iter 45199 for 400ep x 113 iters)
+# Locate final teacher checkpoint (iter 90399 for 800ep x 113 iters)
 FINAL_CKPT=$(find "${OUT_DIR}/eval" -name 'teacher_checkpoint.pth' -size +1M 2>/dev/null | sort -V | tail -n 1 || true)
 if [ -n "${FINAL_CKPT}" ]; then
   if [ "${KEEP_FINAL_CKPT:-0}" != "1" ] && [ -d "${OUT_DIR}/ckpt" ]; then
