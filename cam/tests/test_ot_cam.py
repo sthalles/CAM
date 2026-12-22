@@ -218,6 +218,56 @@ def test_cam_head_no_dead_last_layer():
     assert torch.allclose(out.norm(dim=-1), torch.ones(4), atol=1e-5)
 
 
+def test_dustbin_uot_entropy_offset_prevents_late_training_saturation():
+    """Dustbin +log(k_ot) prior keeps tau_ins calibrated and controllable under dense s~0.95 clusters."""
+    torch.manual_seed(7)
+    mem = _make_memory(
+        K=256,
+        out_dim=32,
+        ot_eps=0.05,
+        ot_topk=16,
+        ot_slot_capacity=64.0,
+        ot_reg_m=0.5,
+        refinement_ratio=0.30,
+        threshold_initial=0.80,
+        threshold_max=1.05,
+        adapt_dustbin=True,
+    )
+    # Build 8 tight clusters (32 slots each) mimicking late-training cosine similarities ~0.94..0.99
+    centers = F.normalize(torch.randn(8, 32), dim=1)
+    slots = []
+    for c in range(8):
+        noise = torch.randn(32, 32) * 0.04
+        slots.append(F.normalize(centers[c].unsqueeze(0) + noise, dim=1))
+    mem.queue.copy_(torch.cat(slots, dim=0).T)
+
+    # 1. Analytical calibration: 16 identical clones at s=1.0 give q_dustbin > 0.5 at tau_ins=1.05
+    mem.dustbin_threshold.fill_(1.05)
+    clone_q = centers[0].unsqueeze(0)
+    mem.queue[:, :16] = centers[0].unsqueeze(1)
+    _, _, _, q_clone = mem.solve_dustbin_uot(clone_q)
+    assert q_clone.item() > 0.5, f"Expected controllable dustbin (q > 0.5) at tau=1.05, got {q_clone.item():.3f}"
+
+    # 2. Controller convergence on high-similarity batch (mix of tight s~0.98 and looser s~0.90 views)
+    mem.dustbin_threshold.fill_(0.80)
+    mem.queue.copy_(torch.cat(slots, dim=0).T)
+    mem.dustbin_adapt_rate = 0.05  # accelerate convergence for fast unit test
+    for _ in range(120):
+        tight_c = centers[torch.randint(0, 8, (16,))]
+        loose_c = centers[torch.randint(0, 8, (16,))]
+        q_tight = F.normalize(tight_c + torch.randn_like(tight_c) * 0.03, dim=1)
+        q_loose = F.normalize(loose_c + torch.randn_like(loose_c) * 0.12, dim=1)
+        batch = torch.cat([q_tight, q_loose], dim=0)
+        mem._route_and_refine_dustbin_uot(batch)
+
+    tau_final = mem.dustbin_threshold.item()
+    refine_frac = mem.last_count_refined.item() / 32.0
+    assert tau_final < 1.04, f"tau_ins pinned at ceiling ({tau_final:.4f})"
+    assert 0.10 <= refine_frac <= 0.55, (
+        f"Expected controlled refinement near 0.30, got {refine_frac:.2%} (tau={tau_final:.4f})"
+    )
+
+
 if __name__ == "__main__":
     tests = [
         test_nan_meta_init_clean,
@@ -228,6 +278,7 @@ if __name__ == "__main__":
         test_clock_eviction_unique_victims_across_two_passes,
         test_passive_fifo_baseline_and_forward_gradients,
         test_cam_head_no_dead_last_layer,
+        test_dustbin_uot_entropy_offset_prevents_late_training_saturation,
     ]
     for fn in tests:
         fn()

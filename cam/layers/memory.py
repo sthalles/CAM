@@ -52,7 +52,7 @@ class Memory(BaseMemory):
         target_update_size=512,
         adapt_dustbin=True,
         threshold_min=0.0,
-        threshold_max=0.99,
+        threshold_max=1.05,
         # --- Dustbin UOT Hyperparameters ---
         ot_eps=0.05,
         ot_reg_m=0.5,
@@ -177,7 +177,14 @@ class Memory(BaseMemory):
         eps = max(self.ot_eps, 1e-6)
         tau_ins = self.dustbin_threshold.float()
         L_slots = topk_sims / eps  # [B, k_ot]
-        L_dustbin = torch.full((B, 1), tau_ins.item() / eps, device=device, dtype=torch.float32)
+        # Log-multiplicity prior +log(k_ot) calibrates tau_ins directly on the cosine-similarity
+        # scale so k_ot slots at similarity s balance the dustbin (q_dustbin = 0.5) at s = tau_ins.
+        L_dustbin = torch.full(
+            (B, 1),
+            tau_ins.item() / eps + math.log(max(k_ot, 1)),
+            device=device,
+            dtype=torch.float32,
+        )
 
         g = torch.zeros((U,), device=device, dtype=torch.float32)
         log_c_max = math.log(max(self.ot_slot_capacity, 1e-6))

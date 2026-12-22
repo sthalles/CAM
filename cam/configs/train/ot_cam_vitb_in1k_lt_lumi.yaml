@@ -195,7 +195,7 @@ global_memory:
   refinement_momentum: 0.92
   threshold_initial: 0.80
   threshold_min: 0.0
-  threshold_max: 0.99
+  threshold_max: 1.05
   adapt_dustbin: true
   ot_eps: 0.05
   ot_reg_m: 0.5
@@ -218,7 +218,7 @@ local_memory:
   refinement_momentum: 0.85
   threshold_initial: 0.75
   threshold_min: 0.0
-  threshold_max: 0.99
+  threshold_max: 1.05
   adapt_dustbin: true
   ot_eps: 0.05
   ot_reg_m: 0.5
