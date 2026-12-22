@@ -3,8 +3,9 @@
 # and automatic Many/Medium/Few-shot frozen evaluation on Olivia (nn8104k / accel, NVIDIA GH200 120GB).
 #
 # Minimum-GPU & RAM-efficient allocation (Olivia bills GPUs + GiB RAM):
-#   - 2x GH200 120GB (default): bs=512/GPU + full activation checkpointing (~35-45 GiB/GPU), global BS=1,024, 96G RAM.
-#   - 4x GH200 120GB (override --gpus-per-node=4 --cpus-per-task=32 --mem=160G): bs=256/GPU (~62 GiB/GPU), global BS=1,024.
+#   - 2x GH200 120GB (default): bs=512/GPU + selective activation checkpointing (~55-70 GiB/GPU),
+#     global BS=1,024, 48 Grace CPUs (20 workers/GPU so data=0.00s), 128G RAM.
+#   - 4x GH200 120GB (override --gpus-per-node=4 --cpus-per-task=96 --mem=192G): bs=256/GPU (~62 GiB/GPU), global BS=1,024.
 #
 # Usage:
 #   sbatch scripts/olivia/train_in1k_lt.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_OPTS...]
@@ -14,8 +15,8 @@
 #SBATCH --partition=accel
 #SBATCH --nodes=1
 #SBATCH --gpus-per-node=2
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=96G
+#SBATCH --cpus-per-task=48
+#SBATCH --mem=128G
 #SBATCH --time=2-12:00:00
 #SBATCH --output=/cluster/work/projects/nn8104k/silvatha/methods/ot_cam/slurm-%x-%j.out
 
@@ -46,8 +47,12 @@ mkdir -p "${OUT_DIR}"
 
 export EXTRA_AC=""
 if [ "${BS_PER_GPU}" -gt 256 ]; then
-  export EXTRA_AC="train.checkpointing=true train.checkpointing_full=true"
+  # Selective AC saves matmuls/attention and fits comfortably inside GH200 120GB (~55-70 GiB)
+  # while avoiding full-AC recomputation overhead.
+  export EXTRA_AC="train.checkpointing=true train.checkpointing_full=false"
 fi
+export NUM_WORKERS=$(( ${SLURM_CPUS_PER_TASK:-48} / NPROC - 4 ))
+if [ "${NUM_WORKERS}" -lt 8 ]; then export NUM_WORKERS=8; fi
 
 export EXTRA_ARGS="$*"
 
@@ -96,7 +101,7 @@ srun apptainer exec --nv \
       --output-dir "${OUT_DIR}" \
       "train.dataset_path=${TRAIN_DATASET}" \
       "train.batch_size_per_gpu=${BS_PER_GPU}" \
-      "train.num_workers=6" \
+      "train.num_workers=${NUM_WORKERS}" \
       "train.compile=false" \
       ${EXTRA_AC} \
       ${EXTRA_ARGS}
