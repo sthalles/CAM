@@ -106,20 +106,21 @@ sbatch --nodes=4 scripts/lumi/smoke_test.sbatch smoke_32gpu
 
 ### Production Pre-Training (`standard-g`, whole-node `--mem=0`)
 ```bash
-# 32 GPUs (4 nodes, global BS = 32 * 32 = 1024) on standard-g
-sbatch --partition=standard-g --nodes=4 --time=24:00:00 \
-  scripts/lumi/train_cam.sbatch ot_cam_vitb_100ep cam/configs/train/ot_cam_vitb_100ep_lumi.yaml
+# Default (Minimum-GPU Rule): 8 GPUs (1 node, global BS = 128 * 8 = 1024) on standard-g (~35 GiB VRAM, most GPU-hour efficient)
+sbatch --partition=standard-g --nodes=1 --time=2-00:00:00 \
+  scripts/lumi/train_cam.sbatch ot_cam_vitb_100ep cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
+  train.batch_size_per_gpu=128
 
-# 16 GPUs (2 nodes, global BS = 64 * 16 = 1024) on standard-g
+# Multi-node (ONLY when model VRAM or global batch size genuinely requires 16/32 GPUs, e.g., ViT-L/H):
+# 16 GPUs (2 nodes, global BS = 64 * 16 = 1024)
 sbatch --partition=standard-g --nodes=2 --time=36:00:00 \
-  scripts/lumi/train_cam.sbatch ot_cam_vitb_100ep_16g cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
+  scripts/lumi/train_cam.sbatch ot_cam_vitl_100ep cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
   train.batch_size_per_gpu=64
 
-# ImageNet-LT on 16 GPUs (using lt_train.json already in /scratch/project_465003462/data/IN1k)
-sbatch --partition=standard-g --nodes=2 --time=12:00:00 \
-  scripts/lumi/train_cam.sbatch ot_cam_in1k_lt cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
-  train.dataset_path=ImageNetLTQuix:split=TRAIN:root=/scratch/project_465003462/data/IN1k \
-  train.batch_size_per_gpu=64
+# 32 GPUs (4 nodes, global BS = 32 * 32 = 1024)
+sbatch --partition=standard-g --nodes=4 --time=24:00:00 \
+  scripts/lumi/train_cam.sbatch ot_cam_vitl_100ep_32g cam/configs/train/ot_cam_vitb_100ep_lumi.yaml \
+  train.batch_size_per_gpu=32
 ```
 
 ### Single-Node / Evaluation Jobs (`small-g`, ≤8 GPUs total)

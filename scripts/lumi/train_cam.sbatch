@@ -1,17 +1,18 @@
 #!/bin/bash
-# Production multi-node OT-CAM training launcher on LUMI standard-g (16/32 GPUs) or small-g (<=8 GPUs).
+# Production OT-CAM training launcher on LUMI standard-g (default: 1 node / 8 GPUs) or multi-node when required.
+# Minimum-GPU rule: allocate the fewest GPUs that fit global BS and VRAM (e.g., ViT-B/16 BS=1024 -> 1 node x 8 GPUs, bs=128).
 # Usage:
-#   sbatch --partition=standard-g --nodes=4 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> [EXTRA_OPTS...]
-#   sbatch --partition=standard-g --nodes=2 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=64
-#   sbatch --partition=small-g --nodes=1 --mem=480G scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML>
+#   sbatch --partition=standard-g --nodes=1 --time=2-00:00:00 scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=128 [EXTRA_OPTS...]
+#   sbatch --partition=standard-g --nodes=2 --time=36:00:00   scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=64 [EXTRA_OPTS...]
+#   sbatch --partition=small-g    --nodes=1 --mem=480G        scripts/lumi/train_cam.sbatch <RUN_NAME> <CONFIG_YAML> train.batch_size_per_gpu=128 [EXTRA_OPTS...]
 #SBATCH --account=project_465003462
 #SBATCH --partition=standard-g
-#SBATCH --nodes=4
+#SBATCH --nodes=1
 #SBATCH --gpus-per-node=8
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=56
 #SBATCH --mem=0
-#SBATCH --time=24:00:00
+#SBATCH --time=2-00:00:00
 #SBATCH --job-name=ot-cam
 #SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out
 
