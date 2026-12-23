@@ -11,7 +11,8 @@ Judgement-based standards enforced during `/code-review`. Mechanical lint/test c
 
 ## Cluster & Data Safety
 
-- **GitHub-synced remote deployment**: Never sync code to LUMI with ad-hoc file copies or direct SSH pushes; commit locally, push to GitHub (`origin`), sync LUMI via `git pull origin <branch>`, and run unit tests before submitting SLURM jobs.
-- **Strict LUMI write boundaries**: Write code only under `/project/project_465003462/thalles/CAM` and outputs/checkpoints/logs only under `/scratch/project_465003462/thalles/CAM`. Never edit or delete files belonging to other cluster users.
+- **GitHub-synced multi-cluster deployment**: Deploy via `bash scripts/push_and_sync.sh` (commit locally -> GitHub `origin` -> cluster `git pull` -> tests) rather than ad-hoc file copies or direct SSH pushes.
+- **Strict cluster write boundaries**: Keep code/persistent environments under project homes (`/project/project_465003462/thalles/CAM` on LUMI, `/cluster/projects/nn8104k/homes/silvatha/` on Olivia, `/fp/projects01/ec35/homes/ec-thallesss/` on Fox) and outputs only under scratch/work (`LUMI /scratch`, `Olivia /cluster/work`, `Fox runs/`). Never store persistent venvs on Olivia's auto-purging `/cluster/work` or touch other users' files.
+- **Controlled parity & I/O hygiene**: Match global batch size (`1,024`) and per-GPU batch size (`koleo_loss_distributed=false`) within every controlled comparison; serialize heavy tar-reading jobs on shared nodes (e.g., Fox `gpu-11`) with `--dependency=afterany`.
 - **Read-only dataset mounts & shared SLURM env**: Treat all dataset directories as strictly read-only during training/eval jobs (fail fast with staging instructions if index lists are missing), and source `scripts/lumi/_common_env.sh` in LUMI eval launchers rather than duplicating container/NCCL/MIOpen exports.
 - **Non-disruptive overlay dependencies**: Avoid introducing hard third-party imports in eval or helper scripts while live SLURM jobs have `cam-env.sqsh` mounted; provide a stdlib fallback until the overlay can be safely rebuilt between runs.

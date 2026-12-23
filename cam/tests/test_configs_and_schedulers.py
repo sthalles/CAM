@@ -90,6 +90,13 @@ def test_all_lumi_configs_schedulers_and_storage_lean_checkpointing():
         assert expected_iters // cfg.evaluation.eval_period_iterations <= 2, (
             f"{cfg_path.name}: keep at most 2 eval teacher snapshots (midpoint + final) to save LUMI storage"
         )
+        # Dustbin UOT banks must use sharpened ot_eps <= 0.03 to prevent late-training 0/B FIFO collapse
+        for bank_name in ("global_memory", "local_memory"):
+            bank = cfg.get(bank_name)
+            if bank is not None and bank.get("routing_mode") == "dustbin_uot":
+                assert bank.ot_eps <= 0.03, (
+                    f"{cfg_path.name} ({bank_name}): ot_eps={bank.ot_eps} must be <= 0.03 for sharp Dustbin UOT"
+                )
 
 
 def test_fsdp_reshard_policy_matches_sharding_strategy():
@@ -122,3 +129,35 @@ def test_lumi_sbatch_scripts_export_required_multinode_env():
         content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
         for token in required_exports:
             assert token in content, f"Missing {token!r} in {rel_path}"
+
+
+def test_all_shell_and_sbatch_scripts_syntax_valid():
+    """Every tracked shell and SLURM script must pass `bash -n` syntax validation locally."""
+    import subprocess
+
+    scripts = sorted(
+        list((REPO_ROOT / "scripts").rglob("*.sh")) + list((REPO_ROOT / "scripts").rglob("*.sbatch"))
+    )
+    assert len(scripts) >= 10
+    for script in scripts:
+        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"bash -n failed on {script.relative_to(REPO_ROOT)}: {proc.stderr}"
+
+
+def test_cluster_sbatch_safety_and_minimum_gpu_contracts():
+    """Enforce minimum-GPU defaults, ephemeral ports on shared nodes, and post-run ckpt pruning."""
+    lumi_train = (REPO_ROOT / "scripts/lumi/train_cam.sbatch").read_text(encoding="utf-8")
+    assert "#SBATCH --nodes=1" in lumi_train, "LUMI train_cam.sbatch must default to minimum 1-node (8 GPU) allocation"
+    assert 'rm -rf "$OUT/ckpt"' in lumi_train, "LUMI train_cam.sbatch must auto-prune ckpt/ on clean completion"
+
+    for rel_path in (
+        "scripts/fox/eval_in1k_linear.sbatch",
+        "scripts/fox/train_in1k_lt.sbatch",
+        "scripts/olivia/train_in1k_lt.sbatch",
+    ):
+        content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert "pick_free_port" in content, f"{rel_path}: must use ephemeral pick_free_port on shared nodes"
+        assert "MASTER_PORT=29500" not in content, f"{rel_path}: forbidden hardcoded MASTER_PORT=29500"
+        if "train_" in rel_path:
+            assert "rm -rf" in content and "/ckpt" in content, f"{rel_path}: must auto-prune ckpt/ on clean completion"
+            assert "GLOBAL_BS=1024" in content, f"{rel_path}: must preserve GLOBAL_BS=1024 parity"

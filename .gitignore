@@ -8,9 +8,12 @@ dist/
 
 # **/notebooks
 
-# Ignore shell scripts (except tracked LUMI scripts)
+# Ignore ad-hoc shell scripts (keep tracked repo helper scripts)
 *.sh
+!scripts/*.sh
 !scripts/lumi/*.sh
+!scripts/fox/*.sh
+!scripts/olivia/*.sh
 
 # Ignore swap files
 *.swp
