@@ -54,7 +54,7 @@ class Memory(BaseMemory):
         threshold_min=0.0,
         threshold_max=1.05,
         # --- Dustbin UOT Hyperparameters ---
-        ot_eps=0.05,
+        ot_eps=0.02,
         ot_reg_m=0.5,
         ot_iters=5,
         ot_topk=16,
@@ -259,10 +259,12 @@ class Memory(BaseMemory):
         self.last_count_refined.fill_(float(refined_mask.sum().item()))
         self.last_mean_insertion_prob.fill_(float(q_dustbin.mean().item()))
 
-        # 3. Slow scalar Dustbin Potential adaptation (unbounded log-domain potential;
-        # +log(k_ot) in solve_dustbin_uot keeps tau_ins naturally calibrated to cosine scale)
+        # 3. Slow scalar Dustbin Potential adaptation tracking the actual discrete
+        # refinement fraction (q_dustbin <= 0.5) so tau_ins converges to the
+        # (1 - refinement_ratio)-quantile of effective similarities (<= 1.0) and
+        # never drifts > 1.0 into a degenerate 0/B FIFO regime as embeddings sharpen.
         if self.adapt_dustbin:
-            observed_refine_rate = (1.0 - q_dustbin).mean()
+            observed_refine_rate = refined_mask.float().mean()
             delta = self.dustbin_adapt_rate * (observed_refine_rate - self.refinement_ratio)
             self.dustbin_threshold.add_(delta)
 

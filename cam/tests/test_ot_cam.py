@@ -268,6 +268,44 @@ def test_dustbin_uot_entropy_offset_prevents_late_training_saturation():
     )
 
 
+def test_dustbin_uot_quantile_adaptation_never_degenerates_to_zero_refinement():
+    """Adapting tau_ins to discrete refined_mask prevents tau_ins > 1.0 and 0/B FIFO collapse."""
+    torch.manual_seed(13)
+    mem = _make_memory(
+        K=256,
+        out_dim=32,
+        ot_eps=0.02,
+        ot_topk=16,
+        ot_slot_capacity=4.0,
+        ot_reg_m=0.5,
+        refinement_ratio=0.30,
+        threshold_initial=0.80,
+        adapt_dustbin=True,
+    )
+    # Tightly clustered late-training similarities (~0.95..0.995) that caused soft-mean control
+    # to push tau_ins > 1.0 and collapse hard refinement (q_dustbin <= 0.5) to 0/B.
+    centers = F.normalize(torch.randn(8, 32), dim=1)
+    slots = [F.normalize(centers[c].unsqueeze(0) + torch.randn(32, 32) * 0.025, dim=1) for c in range(8)]
+    mem.queue.copy_(torch.cat(slots, dim=0).T)
+    mem.dustbin_adapt_rate = 0.04
+
+    recent_fracs = []
+    for step in range(200):
+        idx = torch.randint(0, 8, (64,))
+        noise_scale = torch.linspace(0.01, 0.05, 64).unsqueeze(1)
+        batch = F.normalize(centers[idx] + torch.randn(64, 32) * noise_scale, dim=1)
+        mem._route_and_refine_dustbin_uot(batch)
+        if step >= 150:
+            recent_fracs.append(mem.last_count_refined.item() / 64.0)
+
+    tau_final = mem.dustbin_threshold.item()
+    mean_frac = sum(recent_fracs) / len(recent_fracs)
+    assert tau_final <= 1.0, f"Quantile-controlled tau_ins must never exceed 1.0, got {tau_final:.4f}"
+    assert 0.18 <= mean_frac <= 0.42, (
+        f"Expected active refinement near 0.30 (never 0/B), got {mean_frac:.2%} (tau={tau_final:.4f})"
+    )
+
+
 if __name__ == "__main__":
     tests = [
         test_nan_meta_init_clean,
@@ -279,6 +317,7 @@ if __name__ == "__main__":
         test_passive_fifo_baseline_and_forward_gradients,
         test_cam_head_no_dead_last_layer,
         test_dustbin_uot_entropy_offset_prevents_late_training_saturation,
+        test_dustbin_uot_quantile_adaptation_never_degenerates_to_zero_refinement,
     ]
     for fn in tests:
         fn()
