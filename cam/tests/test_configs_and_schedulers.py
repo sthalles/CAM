@@ -3,7 +3,6 @@
 import sys
 from pathlib import Path
 
-import pytest
 from omegaconf import OmegaConf
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -111,8 +110,12 @@ def test_fsdp_reshard_policy_matches_sharding_strategy():
     assert should_reshard_after_forward(cfg_full) is True
 
     cfg_invalid = OmegaConf.merge(cfg, {"compute_precision": {"sharding_strategy": "TYPO_SHARD"}})
-    with pytest.raises(ValueError, match="Unsupported sharding_strategy"):
+    try:
         should_reshard_after_forward(cfg_invalid)
+    except ValueError as exc:
+        assert "Unsupported sharding_strategy" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for unsupported sharding_strategy")
 
 
 def test_lumi_sbatch_scripts_export_required_multinode_env():
