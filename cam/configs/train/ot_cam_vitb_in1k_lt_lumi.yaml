@@ -15,6 +15,9 @@ dino:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: true
+  head_logit_scale_init: 1.0
+  head_logit_scale_max: 2.5
   koleo_loss_weight: 0.1
   koleo_loss_distributed: false
   koleo_topk: 1
@@ -42,6 +45,9 @@ ibot:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: true
+  head_logit_scale_init: 1.0
+  head_logit_scale_max: 2.5
 gram:
   use_loss: false
   compute_stats: false
@@ -118,7 +124,7 @@ teacher:
   final_momentum_teacher: 1
   warmup_teacher_temp: 0.04
   teacher_temp: 0.07
-  warmup_teacher_temp_epochs: 240
+  warmup_teacher_temp_epochs: 120
   in_chans: 3
 distillation:
   enabled: false
@@ -130,16 +136,16 @@ hrft:
   enabled: false
   checkpoint_path: ''
 optim:
-  epochs: 800
+  epochs: 400
   optimizer: adamw
   weight_decay: 0.04
   weight_decay_end: 0.4
   lr: 0.001
-  warmup_epochs: 80
+  warmup_epochs: 40
   min_lr: 1.0e-06
   schedule_trunc_extra: 0.0
   clip_grad: 3.0
-  freeze_last_layer_epochs: 8
+  freeze_last_layer_epochs: 4
   scaling_rule: sqrt_wrt_1024
   patch_embed_lr_mult: 0.2
   cam_head_wd_multiplier: 1.0
@@ -174,26 +180,27 @@ crops:
   - 0.225
   teacher_to_student_resolution_scale: 1.0
 evaluation:
-  eval_period_iterations: 45200
+  eval_period_iterations: 22600
   low_freq_every: 5
   config_files:
     high_freq: benchmark_high_frequency.yaml
     low_freq: benchmark_low_frequency.yaml
 checkpointing:
-  period: 9040
+  period: 4520
   max_to_keep: 1
   keep_every: 99999999999999999
 global_memory:
   routing_mode: dustbin_uot
-  eviction_mode: clock
+  routing_space: pre_head
+  eviction_mode: novelty_clock
   partition_size: 4096
   num_tasks: 8
-  memory_size: 65536
+  memory_size: 16384
   head_bottleneck_dim: 256
   target_update_size: 512
-  refinement_ratio: 0.30
-  refinement_momentum: 0.92
-  threshold_initial: 0.80
+  refinement_ratio: 0.50
+  refinement_momentum: 0.90
+  threshold_initial: 0.35
   threshold_min: 0.0
   threshold_max: 1.05
   adapt_dustbin: true
@@ -208,7 +215,8 @@ global_memory:
   skip_refined_insertion: true
 local_memory:
   routing_mode: dustbin_uot
-  eviction_mode: clock
+  routing_space: post_head
+  eviction_mode: novelty_clock
   partition_size: 1024
   num_tasks: 8
   memory_size: 32768

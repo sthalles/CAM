@@ -80,6 +80,9 @@ class CAMMetaArch(nn.Module):
             hidden_dim=cfg.dino.head_hidden_dim,
             bottleneck_dim=cfg.dino.head_bottleneck_dim,
             nlayers=cfg.dino.head_nlayers,
+            learnable_logit_scale=cfg.dino.get("head_learnable_logit_scale", False),
+            logit_scale_init=cfg.dino.get("head_logit_scale_init", 1.0),
+            logit_scale_max=cfg.dino.get("head_logit_scale_max", 2.5),
         )
         student_model_dict["cam_head"] = cam_head_class()
         teacher_model_dict["cam_head"] = cam_head_class()
@@ -124,6 +127,9 @@ class CAMMetaArch(nn.Module):
             hidden_dim=cfg.ibot.head_hidden_dim,
             bottleneck_dim=cfg.ibot.head_bottleneck_dim,
             nlayers=cfg.ibot.head_nlayers,
+            learnable_logit_scale=cfg.ibot.get("head_learnable_logit_scale", False),
+            logit_scale_init=cfg.ibot.get("head_logit_scale_init", 1.0),
+            logit_scale_max=cfg.ibot.get("head_logit_scale_max", 2.5),
         )
         student_model_dict["ibot_head"] = ibot_head_class()
         teacher_model_dict["ibot_head"] = ibot_head_class()
@@ -276,6 +282,8 @@ class CAMMetaArch(nn.Module):
             out_dim=gm.head_bottleneck_dim,
             target_update_size=gm.target_update_size,
             routing_mode=gm.get("routing_mode", "dustbin_uot"),
+            routing_space=gm.get("routing_space", "post_head"),
+            routing_dim=self.embed_dim if gm.get("routing_space", "post_head") == "pre_head" else None,
             eviction_mode=gm.get("eviction_mode", "clock"),
             refinement_ratio=gm.refinement_ratio,
             refinement_momentum=gm.refinement_momentum,
@@ -537,30 +545,19 @@ class CAMMetaArch(nn.Module):
 
         # IBOT head only on patches that are masked for the student
         buffer = torch.index_select(ibot_patch.flatten(0, 1), dim=0, index=mask_indices_list)
-        masked_patch_after_head = self.teacher.ibot_head(buffer)
+        masked_patch_after_head, patch_logit_scale = self.teacher.ibot_head(buffer, return_logit_scale=True)
 
         # DINO head on CLS tokens
-        cls_after_head = self.teacher.cam_head(cls)  # [n_crops * B, K]
-
-        # # Center with sinkhorn-knopp
-        # cls_centered = self.dino_loss.sinkhorn_knopp_teacher(
-        #     cls_after_head, teacher_temp=teacher_temp
-        # )  # [n_crops * B, K]
-        # cls_centered = cls_centered.unflatten(0, (n_crops, B))  # [n_crops, B, K]
-        # masked_patch_centered = self.ibot_patch_loss.sinkhorn_knopp_teacher(
-        #     masked_patch_after_head,
-        #     teacher_temp=teacher_temp,
-        #     n_masked_patches_tensor=n_masked_patches_tensor,
-        # )  # [n_masked_patches, K]
+        cls_after_head, cls_logit_scale = self.teacher.cam_head(cls, return_logit_scale=True)  # [n_crops * B, K]
 
         return {
             "cls_pre_head": cls.unflatten(0, [n_crops, B]),  # [n_crops, B, D]
             "reg_pre_head": reg.unflatten(0, [n_crops, B]),  # [n_crops, B, R, D]
             "patch_pre_head": ibot_patch.unflatten(0, [n_crops, B]),  # [n_crops, B, P, D]
             "cls_after_head": cls_after_head.unflatten(0, [n_crops, B]),  # [n_crops, B, K]
-            # "cls_centered": cls_centered,  # [n_crops, B, K]
-            # "masked_patch_centered": masked_patch_centered, # [n_masked_patches, K]
-            "masked_patch_after_head": masked_patch_after_head,  
+            "cls_logit_scale": cls_logit_scale,
+            "masked_patch_after_head": masked_patch_after_head,
+            "patch_logit_scale": patch_logit_scale,
         }
 
     def get_gram_teacher_output(self, images, *, masks, teacher_global, student_global, student_global_crops_size):
@@ -642,7 +639,9 @@ class CAMMetaArch(nn.Module):
 
         # IBOT head only on masked patches
         masked_patches_pre_head = torch.index_select(g_patch.flatten(0, 1), dim=0, index=mask_indices_list)
-        global_masked_patch_after_head = self.student.ibot_head(masked_patches_pre_head)
+        global_masked_patch_after_head, patch_logit_scale = self.student.ibot_head(
+            masked_patches_pre_head, return_logit_scale=True
+        )
 
         # DINO head on CLS tokens (all in one pass)
         buffer = [
@@ -651,7 +650,7 @@ class CAMMetaArch(nn.Module):
         ]
         sizes = [x.shape[0] for x in buffer]
         buffer = torch.cat(buffer, dim=0)  # [n_global_crops * B + n_local_crops * B, D]
-        buffer = self.student.cam_head(buffer)  # [n_global_crops * B + n_local_crops * B, K]
+        buffer, cls_logit_scale = self.student.cam_head(buffer, return_logit_scale=True)
         buffer = torch.split_with_sizes(buffer, sizes, dim=0)
 
         global_out = {
@@ -659,14 +658,17 @@ class CAMMetaArch(nn.Module):
             "reg_pre_head": g_reg.unflatten(0, [n_global_crops, B]),  # [n_global_crops, B, R, D]
             "patch_pre_head": g_patch.unflatten(0, [n_global_crops, B]),  # [n_global_crops, B, P, D]
             "cls_after_head": buffer[0].unflatten(0, [n_global_crops, B]),  # [n_global_crops, B, K],
+            "cls_logit_scale": cls_logit_scale,
             "masked_patch_after_head": global_masked_patch_after_head,  # [n_masked_patches, K]
             "masked_patch_pre_head": masked_patches_pre_head,  # [n_masked_patches, D]
+            "patch_logit_scale": patch_logit_scale,
         }
         local_out = {
             "cls_pre_head": l_cls.unflatten(0, [n_local_crops, B]),  # [n_local_crops, B, D]
             "reg_pre_head": l_reg.unflatten(0, [n_local_crops, B]),  # [n_local_crops, B, R, D]
             "patch_pre_head": l_patch.unflatten(0, [n_local_crops, B]),  # [n_local_crops, B, P, D]
             "cls_after_head": buffer[1].unflatten(0, [n_local_crops, B]),  # [n_local_crops, B, K],
+            "cls_logit_scale": cls_logit_scale,
         }
 
         return global_out, local_out
@@ -709,9 +711,25 @@ class CAMMetaArch(nn.Module):
         # teacher_global["cls_centered"]: torch.Size([2, 256, 65536])
         # ----------
 
+        s_cls_scale = student_global.get("cls_logit_scale")
+        t_cls_scale = teacher_global.get("cls_logit_scale")
+        s_patch_scale = student_global.get("patch_logit_scale")
+        t_patch_scale = teacher_global.get("patch_logit_scale")
+        if self.cfg.dino.get("head_learnable_logit_scale", False) and s_cls_scale is not None:
+            loss_dict["dino_logit_scale"] = s_cls_scale.detach()
+        if self.cfg.ibot.get("head_learnable_logit_scale", False) and s_patch_scale is not None:
+            loss_dict["ibot_logit_scale"] = s_patch_scale.detach()
+
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
             student_local_cls_after_memory_list, teacher_dino_cls_after_memory_list = self.class_memory.forward_global(
-                student_local['cls_after_head'], teacher_global["cls_after_head"], student_temp=0.1, teacher_temp=teacher_temp, update_memory=False)
+                student_local['cls_after_head'],
+                teacher_global["cls_after_head"],
+                student_temp=0.1,
+                teacher_temp=teacher_temp,
+                update_memory=False,
+                student_logit_scale=s_cls_scale,
+                teacher_logit_scale=t_cls_scale,
+            )
 
         dino_local_crops_loss = 0
         for student_local_cls_after_memory, teacher_dino_cls_after_memory in zip(student_local_cls_after_memory_list, teacher_dino_cls_after_memory_list):
@@ -747,8 +765,16 @@ class CAMMetaArch(nn.Module):
 
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
             student_global_cls_after_memory_list, teacher_dino_cls_after_memory_list = self.class_memory.forward_global(
-                student_global['cls_after_head'], teacher_global["cls_after_head"], student_temp=0.1, teacher_temp=teacher_temp,
-                update_memory=True, true_labels=image_targets)
+                student_global['cls_after_head'],
+                teacher_global["cls_after_head"],
+                student_temp=0.1,
+                teacher_temp=teacher_temp,
+                update_memory=True,
+                true_labels=image_targets,
+                teacher_routing_embeds=teacher_global["cls_pre_head"],
+                student_logit_scale=s_cls_scale,
+                teacher_logit_scale=t_cls_scale,
+            )
 
         dino_global_crops_loss = 0
         for student_global_cls_after_memory, teacher_dino_cls_after_memory in zip(student_global_cls_after_memory_list, teacher_dino_cls_after_memory_list):
@@ -785,7 +811,13 @@ class CAMMetaArch(nn.Module):
         # assert student_global["masked_patch_after_head"].shape == teacher_global["masked_patch_after_head"].shape
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
             student_global_masked_patch_after_memory_list, masked_teacher_ibot_after_memory_list = self.patch_memory.forward_local(
-                student_global["masked_patch_after_head"], teacher_global["masked_patch_after_head"], student_temp=0.1, teacher_temp=teacher_temp)
+                student_global["masked_patch_after_head"],
+                teacher_global["masked_patch_after_head"],
+                student_temp=0.1,
+                teacher_temp=teacher_temp,
+                student_logit_scale=s_patch_scale,
+                teacher_logit_scale=t_patch_scale,
+            )
 
         ibot_patch_loss = 0
         for student_global_masked_patch_after_memory, masked_teacher_ibot_after_memory in zip(student_global_masked_patch_after_memory_list, masked_teacher_ibot_after_memory_list):

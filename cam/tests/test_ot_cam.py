@@ -11,8 +11,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from cam.layers.cam_head import CAMHead
+from cam.layers.cam_head import CAMHead, ParametricDINOHead
 from cam.layers.memory import Memory
+from cam.train.param_groups import get_params_groups_with_decay_fsdp
 
 
 def _make_memory(**overrides) -> Memory:
@@ -306,6 +307,148 @@ def test_dustbin_uot_quantile_adaptation_never_degenerates_to_zero_refinement():
     )
 
 
+def test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks():
+    """Pre-head Dustbin UOT routes on backbone features even when post-head features collapse."""
+    torch.manual_seed(21)
+    mem = _make_memory(
+        K=64,
+        partition_size=16,
+        out_dim=16,
+        routing_space="pre_head",
+        routing_dim=48,
+        eviction_mode="novelty_clock",
+        threshold_initial=0.50,
+        ot_eps=0.02,
+        ot_slot_capacity=8.0,
+        refinement_ratio=0.50,
+        adapt_dustbin=False,
+    )
+    assert mem.routing_queue is not None and mem.routing_queue.shape == (48, 64)
+
+    # Seed pre-head routing_queue with 4 orthonormal head anchors (dims 0..3) and orthogonal bg (dims 16..47)
+    head_route = torch.eye(48)[:4]
+    mem.routing_queue[:, :4] = head_route.T
+    bg = torch.randn(48, 60)
+    bg[:16, :] = 0.0
+    mem.routing_queue[:, 4:] = F.normalize(bg, dim=0)
+
+    # Deliberately collapse post-head queue & queries onto a single vector so post-head routing would be blind!
+    collapsed = F.normalize(torch.ones(16), dim=0)
+    mem.queue.copy_(collapsed.unsqueeze(1).repeat(1, 64))
+
+    # 8 redundant head queries (matching dims 0..3 in pre-head) + 8 novel tail queries (dims 4..11 in pre-head)
+    q_head_route = F.normalize(head_route.repeat(2, 1) + torch.randn(8, 48) * 0.03, dim=1)
+    q_tail_route = torch.eye(48)[4:12]
+    route_batch = torch.cat([q_head_route, q_tail_route], dim=0)
+    proto_batch = F.normalize(collapsed.unsqueeze(0) + torch.randn(16, 16) * 0.01, dim=1)
+
+    insert_mask = mem._route_and_refine(proto_batch, routing_embeds=route_batch)
+    # Head queries must refine (not insert), novel tail queries must insert
+    assert not insert_mask[:8].any(), f"Expected head queries to refine in pre_head space, got {insert_mask[:8]}"
+    assert insert_mask[8:].all(), f"Expected novel tail queries to insert in pre_head space, got {insert_mask[8:]}"
+    assert mem._last_insert_second_chance is not None
+    assert mem._last_insert_second_chance.shape == (8,)
+
+    # Verify forward_global end-to-end with teacher_routing_embeds updates both banks cleanly
+    student = F.normalize(torch.randn(2, 16, 16), dim=-1)
+    teacher = proto_batch.unsqueeze(0).repeat(2, 1, 1)
+    teacher_pre = route_batch.unsqueeze(0).repeat(2, 1, 1)
+    mem.forward_global(
+        student,
+        teacher,
+        student_temp=0.1,
+        teacher_temp=0.07,
+        update_memory=True,
+        true_labels=torch.arange(16),
+        teacher_routing_embeds=teacher_pre,
+    )
+    assert not torch.isnan(mem.routing_queue).any()
+    assert not torch.isnan(mem.queue).any()
+
+
+def test_novelty_clock_eviction_protects_isolated_tail_over_redundant_head():
+    """Novelty-Protected Clock grants second chance to isolated insertions and evicts redundant ones first."""
+    mem = _make_memory(
+        K=8,
+        partition_size=4,
+        out_dim=8,
+        target_update_size=4,
+        eviction_mode="novelty_clock",
+        max_age_multiplier=4.0,
+    )
+    mem.queue_ptr.fill_(0.0)
+    mem.queue_age.fill_(1.0)
+    mem.queue_second_chance.zero_()
+
+    # Insert 4 keys: slots 0,1 are high-novelty (sc=1.0), slots 2,3 are redundant (sc=0.0)
+    batch1 = F.normalize(torch.randn(4, 8), dim=1)
+    sc1 = torch.tensor([1.0, 1.0, 0.0, 0.0])
+    mem.update_queue(batch1, init_second_chance=sc1)
+    saved_tail_0 = mem.queue[:, 0].clone()
+    saved_tail_1 = mem.queue[:, 1].clone()
+
+    # Fill slots 4..7 with unprotected keys, advancing ptr back to 0
+    mem.update_queue(F.normalize(torch.randn(4, 8), dim=1), init_second_chance=torch.zeros(4))
+    assert int(mem.queue_ptr.item()) == 0
+
+    # Insert 2 more keys: ptr starts at 0 -> must SKIP novel slots 0,1 (granting 2 second chances) and evict 2,3!
+    mem.update_queue(F.normalize(torch.randn(2, 8), dim=1), init_second_chance=torch.zeros(2))
+    assert torch.allclose(mem.queue[:, 0], saved_tail_0), "Novel slot 0 must survive Sweep 1"
+    assert torch.allclose(mem.queue[:, 1], saved_tail_1), "Novel slot 1 must survive Sweep 1"
+    assert mem.last_second_chances_granted.item() == 2.0
+    assert mem.queue_second_chance[0].item() == 0.0 and mem.queue_second_chance[1].item() == 0.0
+    assert int(mem.queue_ptr.item()) == 4
+
+
+def test_learnable_logit_scale_cam_head_and_parametric_compat():
+    """Learnable 1-scalar logit scale flows gradients, uses zero weight decay, and stays Parametric-compatible."""
+    head = CAMHead(
+        in_dim=32,
+        out_dim=64,
+        hidden_dim=64,
+        bottleneck_dim=16,
+        nlayers=2,
+        learnable_logit_scale=True,
+        logit_scale_init=1.25,
+        logit_scale_max=2.5,
+    )
+    # Simulate train.py NaN meta-init before init_weights()
+    for p in head.parameters():
+        p.data.fill_(math.nan)
+    head.init_weights()
+    assert head.logit_scale_gamma is not None and head.logit_scale_gamma.shape == (16,)
+    assert not torch.isnan(head.logit_scale_gamma).any()
+
+    # Zero weight decay automatically via "gamma" in parameter name
+    groups = get_params_groups_with_decay_fsdp(head)
+    gamma_groups = [g for g in groups if "logit_scale_gamma" in g["name"]]
+    assert len(gamma_groups) == 1 and gamma_groups[0]["wd_multiplier"] == 0.0
+
+    x = torch.randn(2, 8, 32)
+    z_s, s_scale = head(x, return_logit_scale=True)
+    assert abs(s_scale.item() - 1.25) < 1e-4
+
+    mem = _make_memory(K=64, partition_size=16, out_dim=16, num_tasks=2, routing_mode="fifo", refinement_ratio=0.0)
+    z_t = F.normalize(torch.randn(2, 8, 16), dim=-1)
+    s_list, t_list = mem.forward_global(
+        z_s,
+        z_t,
+        student_temp=0.1,
+        teacher_temp=0.07,
+        update_memory=False,
+        student_logit_scale=s_scale,
+        teacher_logit_scale=s_scale.detach(),
+    )
+    loss = sum(-(t * F.log_softmax(s / 0.1, dim=-1)).sum(dim=-1).mean() for s, t in zip(s_list, t_list))
+    loss.backward()
+    assert head.logit_scale_gamma.grad is not None and head.logit_scale_gamma.grad.abs().sum().item() > 0.0
+
+    # ParametricDINOHead must also unpack cleanly when return_logit_scale=True
+    phead = ParametricDINOHead(in_dim=32, out_dim=64, hidden_dim=64, bottleneck_dim=16, nlayers=2)
+    p_out, p_scale = phead(torch.randn(4, 32), return_logit_scale=True)
+    assert p_out.shape == (4, 64) and abs(p_scale.item() - 1.0) < 1e-5
+
+
 if __name__ == "__main__":
     tests = [
         test_nan_meta_init_clean,
@@ -318,6 +461,9 @@ if __name__ == "__main__":
         test_cam_head_no_dead_last_layer,
         test_dustbin_uot_entropy_offset_prevents_late_training_saturation,
         test_dustbin_uot_quantile_adaptation_never_degenerates_to_zero_refinement,
+        test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks,
+        test_novelty_clock_eviction_protects_isolated_tail_over_redundant_head,
+        test_learnable_logit_scale_cam_head_and_parametric_compat,
     ]
     for fn in tests:
         fn()

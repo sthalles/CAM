@@ -34,9 +34,17 @@ _Avoid_: Per-slot threshold, gatekeeper threshold
 The vectorized prototype update driven by the **Dustbin Unbalanced Optimal Transport** plan $Q$, aggregating matched batch queries per slot via $Q_{:,1..K}^\top Z$ and applying transport-mass-scaled exponential moving average smoothing.
 _Avoid_: Last-write refinement, hard-capped refinement
 
-**OT-Load Clock Eviction**:
-The $O(1)$ second-chance FIFO replacement policy driven by each slot's transport mass $w_j$ from **Dustbin Unbalanced Optimal Transport**, advancing past recently active slots up to a **Staleness Cap** and immediately recycling unhit or expired slots.
+**OT-Load Clock Eviction** / **Novelty-Protected Clock Eviction**:
+The $O(1)$ second-chance FIFO replacement policy bounded by a **Staleness Cap**. Under `eviction_mode: clock`, recently refined slots with transport mass $w_j \ge \theta_{\text{clock}}$ receive a second chance; under `eviction_mode: novelty_clock`, newly inserted slots whose backbone isolation exceeds the batch median start with `second_chance = 1.0`, giving rare/tail prototypes $2\times$ the retention lifetime of borderline redundant insertions without fixed thresholds or labels.
 _Avoid_: Pure FIFO, Semantic Razor eviction
+
+**Backbone-Guided (`pre_head`) Routing**:
+Running **Dustbin UOT** similarity sensing in the KoLeo-regularized pre-head backbone space (`cls_pre_head`, 768-d) rather than the Sinkhorn-sharpened projection head (`cls_after_head`, 256-d), while applying the resulting transport plan $Q$ to refine both the prototype and routing banks. Avoids projection-head mode collapse (`Many−Few` margin $32\times$ larger in backbone space).
+_Avoid_: Post-head-only routing
+
+**Learnable Cosine Logit Scale**:
+A single learnable scalar temperature multiplier per memory bank (stored on `CAMHead` as a zero-weight-decay 1-D vector `logit_scale_gamma` for clean FSDP2 sharding), recovering the adaptive radial norm sharpness of parametric prototype layers at negligible parameter cost.
+_Avoid_: Per-prototype norm weights
 
 **Staleness Cap**:
 The maximum age a refined prototype may persist under **OT-Load Clock Eviction** before forced recycling, bounding representation drift relative to the evolving encoder.

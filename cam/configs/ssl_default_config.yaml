@@ -15,6 +15,9 @@ dino:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: false
+  head_logit_scale_init: 1.0
+  head_logit_scale_max: 2.5
   koleo_loss_weight: 0.1
   koleo_loss_distributed: false
   koleo_topk: 1
@@ -42,6 +45,9 @@ ibot:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: false
+  head_logit_scale_init: 1.0
+  head_logit_scale_max: 2.5
 gram:
   use_loss: false # (bool) if true gram is used, else not
   compute_stats: false # (bool): if true compute auxilliary stats

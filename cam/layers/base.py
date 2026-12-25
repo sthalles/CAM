@@ -26,6 +26,8 @@ class BaseMemory(nn.Module, ABC):
         out_dim=256,
         num_tasks=1,
         threshold_initial=0.5,
+        routing_space="post_head",
+        routing_dim=None,
     ):
         super().__init__()
         self.K = K
@@ -33,6 +35,8 @@ class BaseMemory(nn.Module, ABC):
         self.out_dim = out_dim
         self.num_tasks = num_tasks
         self.threshold_initial = threshold_initial
+        self.routing_space = str(routing_space)
+        self.routing_dim = int(routing_dim) if routing_dim is not None else int(out_dim)
 
     def init_weights(self):
         """
@@ -45,6 +49,11 @@ class BaseMemory(nn.Module, ABC):
         # --- Core Memory Buffers ---
         queue = torch.randn(self.out_dim, self.K)
         self.register_buffer("queue", nn.functional.normalize(queue, dim=0))
+        if self.routing_space == "pre_head":
+            routing_queue = torch.randn(self.routing_dim, self.K)
+            self.register_buffer("routing_queue", nn.functional.normalize(routing_queue, dim=0))
+        else:
+            self.routing_queue = None
 
         self.register_buffer("queue_ptr", torch.zeros(1, dtype=torch.float))
         self.register_buffer("queue_age", torch.zeros(self.K, dtype=torch.float))

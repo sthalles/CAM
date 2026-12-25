@@ -47,6 +47,8 @@ class Memory(BaseMemory):
         threshold_initial=0.80,
         # --- Routing & Refinement ---
         routing_mode="dustbin_uot",  # "dustbin_uot" | "fifo" | "heuristic_aiad"
+        routing_space="post_head",  # "post_head" | "pre_head"
+        routing_dim=None,
         refinement_ratio=0.30,
         refinement_momentum=0.90,
         target_update_size=512,
@@ -60,7 +62,7 @@ class Memory(BaseMemory):
         ot_topk=16,
         ot_slot_capacity=4.0,
         # --- Eviction & Staleness Cap ---
-        eviction_mode="clock",  # "clock" | "fifo"
+        eviction_mode="clock",  # "clock" | "novelty_clock" | "fifo"
         max_age_multiplier=4.0,
         clock_hit_threshold=0.25,
         # --- Mechanism Disentanglement Ablation Switches ---
@@ -79,12 +81,16 @@ class Memory(BaseMemory):
             out_dim=out_dim,
             num_tasks=num_tasks,
             threshold_initial=threshold_initial,
+            routing_space=routing_space,
+            routing_dim=routing_dim,
         )
         assert routing_mode in ("dustbin_uot", "fifo", "heuristic_aiad"), f"Unknown routing_mode: {routing_mode}"
-        assert eviction_mode in ("clock", "fifo"), f"Unknown eviction_mode: {eviction_mode}"
+        assert routing_space in ("post_head", "pre_head"), f"Unknown routing_space: {routing_space}"
+        assert eviction_mode in ("clock", "novelty_clock", "fifo"), f"Unknown eviction_mode: {eviction_mode}"
 
         self.routing_mode = routing_mode
         self.eviction_mode = eviction_mode
+        self._last_insert_second_chance = None
         self.refinement_ratio = float(refinement_ratio)
         self.refinement_momentum = float(refinement_momentum)
         self.target_update_size = int(target_update_size)
@@ -128,7 +134,7 @@ class Memory(BaseMemory):
         if not dist.is_initialized() or dist.get_rank() == 0:
             print(
                 f"--- CAM Config (K={K}, Update={target_update_size}, "
-                f"Routing={routing_mode}, Eviction={eviction_mode}) ---"
+                f"Routing={routing_mode}/{routing_space}, Eviction={eviction_mode}) ---"
             )
             print(f"   Nominal Turnover : {self.nominal_turnover:.1f} steps (Max Age: {self.max_age:.1f})")
             print(f"   Target Refine Rho: {self.refinement_ratio} (Adapt tau_ins: {self.adapt_dustbin})")
@@ -138,38 +144,41 @@ class Memory(BaseMemory):
             )
 
     @torch.no_grad()
-    def solve_dustbin_uot(self, teacher_embeds: torch.Tensor):
+    def _solve_dustbin_uot_full(
+        self,
+        query_embeds: torch.Tensor,
+        proto_embeds: torch.Tensor | None = None,
+    ):
         """
         Full-bank Dustbin Unbalanced Optimal Transport on Rank 0.
 
-        Searches 100% of the memory bank (`Z @ M.T`), extracts each query's exact top-k_ot
-        nearest slots, and solves log-domain Partial/Unbalanced Sinkhorn with:
-          - Exact row marginals across [k_ot slots | Insertion Dustbin]
-          - Upper-capacity KL-relaxed Bregman projection (g_u <= 0) on existing slots
-          - Unconstrained Insertion Dustbin column scored at scalar `dustbin_threshold`
-
-        Returns:
-            unique_slots: LongTensor [U] global memory indices of active candidate slots
-            slot_mass: FloatTensor [U] total transported mass w_u per active slot
-            slot_weighted_sum: FloatTensor [U, D] unnormalized transport-weighted query sums
-            q_dustbin: FloatTensor [B] insertion probability in [0, 1] per query
+        Searches 100% of the routing bank (`Z_route @ M_route`), extracts each query's
+        exact top-k_ot nearest slots, and solves log-domain Partial/Unbalanced Sinkhorn.
+        When `routing_space == "pre_head"`, `query_embeds` are normalized backbone features
+        and `proto_embeds` are post-head features refined with the exact same transport plan.
         """
-        Z = teacher_embeds.detach().float()
-        B, D = Z.shape
-        device = Z.device
+        Z_route = F.normalize(query_embeds.detach().float(), dim=1, eps=1e-8)
+        use_pre_queue = self.routing_space == "pre_head" and self.routing_queue is not None
+        Z_proto = Z_route if proto_embeds is None else proto_embeds.detach().float()
+        B, D_route = Z_route.shape
+        D_proto = Z_proto.shape[1]
+        device = Z_route.device
         if B == 0:
             return (
                 torch.empty(0, dtype=torch.long, device=device),
                 torch.empty(0, dtype=torch.float32, device=device),
-                torch.empty((0, D), dtype=torch.float32, device=device),
+                torch.empty((0, D_proto), dtype=torch.float32, device=device),
+                torch.empty((0, D_route), dtype=torch.float32, device=device) if use_pre_queue else None,
+                torch.empty(0, dtype=torch.float32, device=device),
                 torch.empty(0, dtype=torch.float32, device=device),
             )
 
-        M = self.queue.float()  # [D, K]
-        sims_full = torch.matmul(Z, M)  # [B, K] — full-bank exact search
+        M_route = self.routing_queue.float() if use_pre_queue else self.queue.float()  # [D_route, K]
+        sims_full = torch.matmul(Z_route, M_route)  # [B, K] — full-bank exact search
 
         k_ot = min(self.ot_topk, self.K)
         topk_sims, topk_idx = torch.topk(sims_full, k=k_ot, dim=1)  # [B, k_ot]
+        max_sim = topk_sims[:, 0]
 
         unique_slots, inv_idx = torch.unique(topk_idx, return_inverse=True)
         U = unique_slots.numel()
@@ -212,19 +221,45 @@ class Memory(BaseMemory):
         slot_mass = torch.zeros((U,), device=device, dtype=torch.float32)
         slot_mass.index_add_(0, inv_flat, P_flat)
 
-        weighted_Z = (P_slots.unsqueeze(-1) * Z.unsqueeze(1)).reshape(-1, D)
-        slot_weighted_sum = torch.zeros((U, D), device=device, dtype=torch.float32)
-        slot_weighted_sum.index_add_(0, inv_flat, weighted_Z)
+        weighted_Z_proto = (P_slots.unsqueeze(-1) * Z_proto.unsqueeze(1)).reshape(-1, D_proto)
+        slot_weighted_proto_sum = torch.zeros((U, D_proto), device=device, dtype=torch.float32)
+        slot_weighted_proto_sum.index_add_(0, inv_flat, weighted_Z_proto)
 
-        return unique_slots, slot_mass, slot_weighted_sum, q_dustbin
+        slot_weighted_route_sum = None
+        if use_pre_queue:
+            weighted_Z_route = (P_slots.unsqueeze(-1) * Z_route.unsqueeze(1)).reshape(-1, D_route)
+            slot_weighted_route_sum = torch.zeros((U, D_route), device=device, dtype=torch.float32)
+            slot_weighted_route_sum.index_add_(0, inv_flat, weighted_Z_route)
+
+        return unique_slots, slot_mass, slot_weighted_proto_sum, slot_weighted_route_sum, q_dustbin, max_sim
 
     @torch.no_grad()
-    def _route_and_refine_dustbin_uot(self, teacher_embeds: torch.Tensor) -> torch.Tensor:
+    def solve_dustbin_uot(self, teacher_embeds: torch.Tensor):
+        """Backward-compatible 4-tuple wrapper around `_solve_dustbin_uot_full`."""
+        unique_slots, slot_mass, slot_weighted_proto_sum, _, q_dustbin, _ = self._solve_dustbin_uot_full(
+            teacher_embeds
+        )
+        return unique_slots, slot_mass, slot_weighted_proto_sum, q_dustbin
+
+    @torch.no_grad()
+    def _route_and_refine_dustbin_uot(
+        self,
+        teacher_embeds: torch.Tensor,
+        routing_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Executes Dustbin UOT routing, Transport-Weighted Centroid Refinement, and tau_ins adaptation."""
         B = teacher_embeds.shape[0]
         device = teacher_embeds.device
+        use_pre_queue = self.routing_space == "pre_head" and self.routing_queue is not None and routing_embeds is not None
 
-        unique_slots, slot_mass, slot_weighted_sum, q_dustbin = self.solve_dustbin_uot(teacher_embeds)
+        if use_pre_queue:
+            unique_slots, slot_mass, slot_weighted_sum, slot_weighted_route_sum, q_dustbin, max_sim = (
+                self._solve_dustbin_uot_full(routing_embeds, proto_embeds=teacher_embeds)
+            )
+        else:
+            unique_slots, slot_mass, slot_weighted_sum, slot_weighted_route_sum, q_dustbin, max_sim = (
+                self._solve_dustbin_uot_full(teacher_embeds)
+            )
 
         # 1. Transport-Weighted Centroid Refinement
         active = slot_mass > 1e-4
@@ -234,21 +269,31 @@ class Memory(BaseMemory):
             self.last_ot_active_slots.fill_(float(act_slots.numel()))
 
             if self.apply_centroid_refinement:
-                centroids = F.normalize(slot_weighted_sum[active], dim=1, eps=1e-8)
-                old_protos = self.queue[:, act_slots].float().T
                 keep = torch.pow(
                     torch.tensor(self.refinement_momentum, device=device, dtype=torch.float32),
                     act_mass,
                 ).unsqueeze(1)
+                centroids = F.normalize(slot_weighted_sum[active], dim=1, eps=1e-8)
+                old_protos = self.queue[:, act_slots].float().T
                 updated = F.normalize(keep * old_protos + (1.0 - keep) * centroids, dim=1, eps=1e-8)
                 self.queue[:, act_slots] = updated.T.to(self.queue.dtype)
 
-            # Record OT load & second-chance flags
+                if use_pre_queue and slot_weighted_route_sum is not None:
+                    route_centroids = F.normalize(slot_weighted_route_sum[active], dim=1, eps=1e-8)
+                    old_route = self.routing_queue[:, act_slots].float().T
+                    updated_route = F.normalize(
+                        keep * old_route + (1.0 - keep) * route_centroids, dim=1, eps=1e-8
+                    )
+                    self.routing_queue[:, act_slots] = updated_route.T.to(self.routing_queue.dtype)
+
+            # Record OT load & second-chance flags (standard LRU Clock protects hit slots;
+            # novelty_clock instead protects high-isolation insertions at write time).
             self.queue_usage[act_slots] += act_mass
             hit_slots = act_slots[act_mass >= self.clock_hit_threshold]
             if hit_slots.numel() > 0:
                 self.queue_last_hit_age[hit_slots] = self.queue_age[hit_slots]
-                self.queue_second_chance[hit_slots] = 1.0
+                if self.eviction_mode == "clock":
+                    self.queue_second_chance[hit_slots] = 1.0
         else:
             self.last_ot_active_slots.zero_()
 
@@ -268,9 +313,19 @@ class Memory(BaseMemory):
             delta = self.dustbin_adapt_rate * (observed_refine_rate - self.refinement_ratio)
             self.dustbin_threshold.add_(delta)
 
-        if not self.skip_refined_insertion:
-            return torch.ones(B, dtype=torch.bool, device=device)
-        return insert_mask
+        final_insert_mask = (
+            insert_mask if self.skip_refined_insertion else torch.ones(B, dtype=torch.bool, device=device)
+        )
+        if self.eviction_mode == "novelty_clock" and final_insert_mask.any():
+            ins_max_sim = max_sim[final_insert_mask]
+            # Scale-invariant median isolation split: the 50% most isolated / novel insertions
+            # receive second-chance protection (surviving 2 clock sweeps vs. 1 for redundant ones).
+            median_sim = torch.median(ins_max_sim)
+            self._last_insert_second_chance = (ins_max_sim <= median_sim).float()
+        else:
+            self._last_insert_second_chance = None
+
+        return final_insert_mask
 
     @torch.no_grad()
     def _route_and_refine_heuristic_aiad(self, teacher_embeds: torch.Tensor) -> torch.Tensor:
@@ -332,10 +387,15 @@ class Memory(BaseMemory):
         return insert_mask
 
     @torch.no_grad()
-    def _route_and_refine(self, teacher_embeds: torch.Tensor) -> torch.Tensor:
+    def _route_and_refine(
+        self,
+        teacher_embeds: torch.Tensor,
+        routing_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Dispatches routing mode and returns boolean insertion mask of shape [B]."""
         B = teacher_embeds.shape[0]
         device = teacher_embeds.device
+        self._last_insert_second_chance = None
 
         if self.routing_mode == "fifo" or self.refinement_ratio <= 0.0:
             self.last_batch_refinement_mask = torch.zeros(B, dtype=torch.uint8, device=device)
@@ -345,14 +405,20 @@ class Memory(BaseMemory):
             return torch.ones(B, dtype=torch.bool, device=device)
 
         if self.routing_mode == "dustbin_uot":
-            return self._route_and_refine_dustbin_uot(teacher_embeds)
+            return self._route_and_refine_dustbin_uot(teacher_embeds, routing_embeds=routing_embeds)
 
         return self._route_and_refine_heuristic_aiad(teacher_embeds)
 
     @torch.no_grad()
-    def update_queue(self, keys: torch.Tensor, labels: torch.Tensor | None = None):
+    def update_queue(
+        self,
+        keys: torch.Tensor,
+        labels: torch.Tensor | None = None,
+        routing_keys: torch.Tensor | None = None,
+        init_second_chance: torch.Tensor | None = None,
+    ):
         """
-        Inserts novel keys into the memory bank using O(1) OT-Load Clock Eviction
+        Inserts novel keys into the memory bank using O(1) Clock / Novelty-Clock Eviction
         with a Staleness Cap (`max_age`), or pure FIFO when `eviction_mode == "fifo"`.
         """
         device = keys.device
@@ -370,6 +436,10 @@ class Memory(BaseMemory):
             keys = keys[-self.K :]
             if labels is not None:
                 labels = labels[-self.K :]
+            if routing_keys is not None:
+                routing_keys = routing_keys[-self.K :]
+            if init_second_chance is not None:
+                init_second_chance = init_second_chance[-self.K :]
             M = self.K
 
         ptr = int(self.queue_ptr.item()) % self.K
@@ -436,13 +506,22 @@ class Memory(BaseMemory):
 
         # Write inserted prototypes & reset per-slot lifecycle metadata
         self.queue[:, victims] = F.normalize(keys.detach().float(), dim=1, eps=1e-8).T.to(self.queue.dtype)
+        if self.routing_queue is not None and routing_keys is not None:
+            self.routing_queue[:, victims] = F.normalize(routing_keys.detach().float(), dim=1, eps=1e-8).T.to(
+                self.routing_queue.dtype
+            )
         if labels is not None:
             self.queue_label[victims] = labels.detach().to(device=self.queue_label.device, dtype=self.queue_label.dtype)
 
         self.queue_age[victims] = 0.0
         self.queue_usage[victims] = 0.0
         self.queue_last_hit_age[victims] = 0.0
-        self.queue_second_chance[victims] = 0.0
+        if init_second_chance is not None:
+            self.queue_second_chance[victims] = init_second_chance.detach().to(
+                device=self.queue_second_chance.device, dtype=self.queue_second_chance.dtype
+            )
+        else:
+            self.queue_second_chance[victims] = 0.0
         self.slot_thresholds[victims] = float(self.threshold_initial)
 
         # Global temporal tick
@@ -469,6 +548,8 @@ class Memory(BaseMemory):
             self.dustbin_threshold,
             self.slot_thresholds,
         ]
+        if self.routing_queue is not None:
+            buffers.append(self.routing_queue)
         if include_labels:
             buffers.append(self.queue_label)
         if dist.get_rank() == 0:
@@ -486,10 +567,14 @@ class Memory(BaseMemory):
         student_embeds_shape,
         teacher_embeds_shape,
         teacher_temp: float,
+        student_logit_scale: torch.Tensor | None = None,
+        teacher_logit_scale: torch.Tensor | None = None,
     ):
-        """Runs the anti-collapse Partitioned Sinkhorn-Knopp Loss tasks (unchanged)."""
+        """Runs the anti-collapse Partitioned Sinkhorn-Knopp Loss tasks (with optional scalar logit scale)."""
         student_partition_probs_list, teacher_partition_probs_list = [], []
         bs = teacher_embeds.shape[0]
+        s_scale = student_logit_scale
+        t_scale = teacher_logit_scale.detach() if teacher_logit_scale is not None else None
 
         for _ in range(self.num_tasks):
             anchor_indices, memory_block_indices = self.get_partition_and_memory_indices()
@@ -503,9 +588,13 @@ class Memory(BaseMemory):
             )
 
             student_logits = student_embeds @ anchor_embeds
+            if s_scale is not None:
+                student_logits = student_logits * s_scale
             teacher_logits_local = (
                 torch.cat((candidate_support_embeds.t(), teacher_embeds), dim=0) @ anchor_embeds
             )
+            if t_scale is not None:
+                teacher_logits_local = teacher_logits_local * t_scale
             teacher_probs = self.sinkhorn_knopp_teacher(teacher_logits_local, teacher_temp)[-bs:, :]
 
             if len(student_embeds_shape) == 3:
@@ -526,11 +615,19 @@ class Memory(BaseMemory):
         teacher_temp,
         update_memory=False,
         true_labels=None,
+        teacher_routing_embeds=None,
+        student_logit_scale=None,
+        teacher_logit_scale=None,
     ):
         del student_temp  # Applied inside CAMLoss
         memory_embeds = self.get_features()
 
         local_view_for_memory = teacher_embeds[1].detach()
+        local_routing_for_memory = (
+            F.normalize(teacher_routing_embeds[1].detach().float(), dim=-1, eps=1e-8)
+            if (self.routing_space == "pre_head" and teacher_routing_embeds is not None)
+            else None
+        )
         student_embeds_shape = student_embeds.shape
         teacher_embeds_shape = teacher_embeds.shape
 
@@ -547,6 +644,8 @@ class Memory(BaseMemory):
             student_embeds_shape=student_embeds_shape,
             teacher_embeds_shape=teacher_embeds_shape,
             teacher_temp=teacher_temp,
+            student_logit_scale=student_logit_scale,
+            teacher_logit_scale=teacher_logit_scale,
         )
 
         # 2. Full-Bank Dustbin UOT Routing & Clock Eviction (Rank 0 only, no_grad)
@@ -558,6 +657,8 @@ class Memory(BaseMemory):
                 local_view_for_memory = local_view_for_memory[indices]
                 if local_labels_for_memory is not None:
                     local_labels_for_memory = local_labels_for_memory[indices]
+                if local_routing_for_memory is not None:
+                    local_routing_for_memory = local_routing_for_memory[indices]
 
             if dist.is_initialized():
                 global_teacher_embeds = self.concat_all_gather(local_view_for_memory)
@@ -566,24 +667,48 @@ class Memory(BaseMemory):
                     if local_labels_for_memory is not None
                     else None
                 )
+                global_routing_embeds = (
+                    self.concat_all_gather(local_routing_for_memory)
+                    if local_routing_for_memory is not None
+                    else None
+                )
             else:
                 global_teacher_embeds = local_view_for_memory
                 global_labels = local_labels_for_memory
+                global_routing_embeds = local_routing_for_memory
 
             if self.K > 0 and global_teacher_embeds.shape[0] > 0:
                 self.usage_decay = math.pow(self.target_residual, global_teacher_embeds.shape[0] / self.K)
 
             if not dist.is_initialized() or dist.get_rank() == 0:
-                insert_mask = self._route_and_refine(global_teacher_embeds)
+                insert_mask = self._route_and_refine(
+                    global_teacher_embeds, routing_embeds=global_routing_embeds
+                )
                 keys_to_insert = global_teacher_embeds[insert_mask]
                 labels_to_insert = global_labels[insert_mask] if global_labels is not None else None
-                self.update_queue(keys_to_insert, labels=labels_to_insert)
+                routing_to_insert = (
+                    global_routing_embeds[insert_mask] if global_routing_embeds is not None else None
+                )
+                self.update_queue(
+                    keys_to_insert,
+                    labels=labels_to_insert,
+                    routing_keys=routing_to_insert,
+                    init_second_chance=self._last_insert_second_chance,
+                )
 
             self._broadcast_memory_state(include_labels=True)
 
         return student_list, teacher_list
 
-    def forward_local(self, student_embeds, teacher_embeds, student_temp, teacher_temp):
+    def forward_local(
+        self,
+        student_embeds,
+        teacher_embeds,
+        student_temp,
+        teacher_temp,
+        student_logit_scale=None,
+        teacher_logit_scale=None,
+    ):
         del student_temp  # Applied inside iBOTPatchLoss
         memory_embeds = self.get_features()
 
@@ -603,6 +728,8 @@ class Memory(BaseMemory):
             student_embeds_shape=student_embeds_shape,
             teacher_embeds_shape=teacher_embeds_shape,
             teacher_temp=teacher_temp,
+            student_logit_scale=student_logit_scale,
+            teacher_logit_scale=teacher_logit_scale,
         )
 
         # 2. Full-Bank Dustbin UOT Routing & Clock Eviction (Rank 0 only, no_grad)
@@ -623,7 +750,7 @@ class Memory(BaseMemory):
         if not dist.is_initialized() or dist.get_rank() == 0:
             insert_mask = self._route_and_refine(global_teacher_embeds)
             keys_to_insert = global_teacher_embeds[insert_mask]
-            self.update_queue(keys_to_insert, labels=None)
+            self.update_queue(keys_to_insert, labels=None, init_second_chance=self._last_insert_second_chance)
 
         self._broadcast_memory_state(include_labels=False)
 
@@ -643,7 +770,7 @@ class Memory(BaseMemory):
         stale_evict = int(stats["last_staleness_evictions"])
         report = (
             f"\n=====================================================\n"
-            f"  CAM MEMORY REPORT (K={self.K}, {self.routing_mode}/{self.eviction_mode})\n"
+            f"  CAM MEMORY REPORT (K={self.K}, {self.routing_mode}/{self.routing_space}/{self.eviction_mode})\n"
             f"=====================================================\n"
             f"  Refined / Inserted : {refined:4d} / {inserted:4d} (Target Update: {self.target_update_size})\n"
             f"  Dustbin tau_ins    : {stats['dustbin_threshold']:.4f} | Mean q_dustbin: {stats['last_mean_insertion_prob']:.3f}\n"
