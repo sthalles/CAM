@@ -308,7 +308,7 @@ def test_dustbin_uot_quantile_adaptation_never_degenerates_to_zero_refinement():
 
 
 def test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks():
-    """Pre-head Dustbin UOT routes on backbone features even when post-head features collapse."""
+    """Pre-head Dustbin UOT routes on backbone features, refines both banks, and falls back safely."""
     torch.manual_seed(21)
     mem = _make_memory(
         K=64,
@@ -321,6 +321,7 @@ def test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks(
         ot_eps=0.02,
         ot_slot_capacity=8.0,
         refinement_ratio=0.50,
+        refinement_momentum=0.50,
         adapt_dustbin=False,
     )
     assert mem.routing_queue is not None and mem.routing_queue.shape == (48, 64)
@@ -332,24 +333,40 @@ def test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks(
     bg[:16, :] = 0.0
     mem.routing_queue[:, 4:] = F.normalize(bg, dim=0)
 
-    # Deliberately collapse post-head queue & queries onto a single vector so post-head routing would be blind!
-    collapsed = F.normalize(torch.ones(16), dim=0)
-    mem.queue.copy_(collapsed.unsqueeze(1).repeat(1, 64))
+    # Deliberately collapse post-head queue onto e_0 while queries point toward e_1 so we can verify
+    # that pre_head routing refines BOTH queue and routing_queue on matched slots 0..3.
+    q_init_proto = torch.zeros(16)
+    q_init_proto[0] = 1.0
+    mem.queue.copy_(q_init_proto.unsqueeze(1).repeat(1, 64))
+    route_before = mem.routing_queue[:, :4].clone()
 
-    # 8 redundant head queries (matching dims 0..3 in pre-head) + 8 novel tail queries (dims 4..11 in pre-head)
-    q_head_route = F.normalize(head_route.repeat(2, 1) + torch.randn(8, 48) * 0.03, dim=1)
+    # 8 redundant head queries (matching dims 0..3 in pre-head, tilted toward dim 12) + 8 novel tail queries (dims 4..11)
+    tilt = torch.zeros(48)
+    tilt[12] = 0.25
+    q_head_route = F.normalize(head_route.repeat(2, 1) + tilt.unsqueeze(0), dim=1)
     q_tail_route = torch.eye(48)[4:12]
     route_batch = torch.cat([q_head_route, q_tail_route], dim=0)
-    proto_batch = F.normalize(collapsed.unsqueeze(0) + torch.randn(16, 16) * 0.01, dim=1)
+
+    proto_target = F.normalize(torch.tensor([0.8, 0.6] + [0.0] * 14), dim=0)
+    proto_batch = proto_target.unsqueeze(0).repeat(16, 1)
 
     insert_mask = mem._route_and_refine(proto_batch, routing_embeds=route_batch)
     # Head queries must refine (not insert), novel tail queries must insert
     assert not insert_mask[:8].any(), f"Expected head queries to refine in pre_head space, got {insert_mask[:8]}"
     assert insert_mask[8:].all(), f"Expected novel tail queries to insert in pre_head space, got {insert_mask[8:]}"
-    assert mem._last_insert_second_chance is not None
-    assert mem._last_insert_second_chance.shape == (8,)
+    # Both queue and routing_queue must have refined matched slots 0..3 toward their centroids
+    assert (mem.queue[1, :4] > 0.1).all(), "Expected post-head queue slots 0..3 to refine toward proto_target"
+    assert (mem.routing_queue[12, :4] > 0.05).all(), "Expected pre-head routing_queue slots 0..3 to refine toward tilt"
+    assert not torch.allclose(mem.routing_queue[:, :4], route_before)
 
-    # Verify forward_global end-to-end with teacher_routing_embeds updates both banks cleanly
+    # Fallback safety: calling solve_dustbin_uot or _route_and_refine without routing_embeds must not crash
+    _, _, _, q_fallback = mem.solve_dustbin_uot(proto_batch)
+    assert q_fallback.shape == (16,)
+    fallback_mask = mem._route_and_refine(proto_batch, routing_embeds=None)
+    assert fallback_mask.shape == (16,)
+
+    # Verify forward_global end-to-end writes novel tail queries into routing_queue as well as queue
+    mem.queue_ptr.fill_(10.0)
     student = F.normalize(torch.randn(2, 16, 16), dim=-1)
     teacher = proto_batch.unsqueeze(0).repeat(2, 1, 1)
     teacher_pre = route_batch.unsqueeze(0).repeat(2, 1, 1)
@@ -362,46 +379,84 @@ def test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks(
         true_labels=torch.arange(16),
         teacher_routing_embeds=teacher_pre,
     )
-    assert not torch.isnan(mem.routing_queue).any()
-    assert not torch.isnan(mem.queue).any()
+    assert not torch.isnan(mem.routing_queue).any() and not torch.isnan(mem.queue).any()
+    # The 8 novel tail queries (eye[4:12]) should now be written into routing_queue[:, 10:18]
+    inserted_route_sims = (q_tail_route @ mem.routing_queue[:, 10:18]).max(dim=1).values
+    assert (inserted_route_sims > 0.999).all(), "Expected novel tail queries to be inserted into routing_queue"
 
 
 def test_novelty_clock_eviction_protects_isolated_tail_over_redundant_head():
-    """Novelty-Protected Clock grants second chance to isolated insertions and evicts redundant ones first."""
+    """Novelty-Protected Clock disables hit-slot protection, splits inserted isolation at median, and protects tails."""
+    torch.manual_seed(31)
     mem = _make_memory(
-        K=8,
+        K=12,
         partition_size=4,
-        out_dim=8,
-        target_update_size=4,
+        out_dim=16,
+        target_update_size=6,
         eviction_mode="novelty_clock",
+        threshold_initial=0.70,
+        ot_eps=0.02,
+        ot_slot_capacity=8.0,
+        clock_hit_threshold=0.05,
         max_age_multiplier=4.0,
+        adapt_dustbin=False,
     )
-    mem.queue_ptr.fill_(0.0)
+    # Seed slot 0 with e_0; all other slots with e_15 (orthogonal to dims 0..14)
+    mem.queue.zero_()
+    mem.queue[0, 0] = 1.0
+    mem.queue[15, 1:] = 1.0
+    mem.queue_ptr.fill_(4.0)
     mem.queue_age.fill_(1.0)
     mem.queue_second_chance.zero_()
 
-    # Insert 4 keys: slots 0,1 are high-novelty (sc=1.0), slots 2,3 are redundant (sc=0.0)
-    batch1 = F.normalize(torch.randn(4, 8), dim=1)
-    sc1 = torch.tensor([1.0, 1.0, 0.0, 0.0])
-    mem.update_queue(batch1, init_second_chance=sc1)
-    saved_tail_0 = mem.queue[:, 0].clone()
-    saved_tail_1 = mem.queue[:, 1].clone()
+    # Batch of 6 queries:
+    # - 2 strong head matches to slot 0 (cos = 1.0 > tau=0.70 -> refined; MUST NOT set second_chance[0]=1!)
+    # - 2 borderline insertions (cos = 0.55 to slot 0 -> inserted, higher max_sim -> second_chance = 0.0)
+    # - 2 maximally isolated tail insertions (cos = 0.0 to bank -> inserted, lowest max_sim -> second_chance = 1.0)
+    q_head = torch.zeros(2, 16)
+    q_head[:, 0] = 1.0
+    q_border = torch.zeros(2, 16)
+    q_border[:, 0] = 0.55
+    q_border[:, 1] = math.sqrt(1.0 - 0.55**2)
+    q_tail = torch.zeros(2, 16)
+    q_tail[0, 2] = 1.0
+    q_tail[1, 3] = 1.0
+    batch = torch.cat([q_head, q_border, q_tail], dim=0)
 
-    # Fill slots 4..7 with unprotected keys, advancing ptr back to 0
-    mem.update_queue(F.normalize(torch.randn(4, 8), dim=1), init_second_chance=torch.zeros(4))
-    assert int(mem.queue_ptr.item()) == 0
+    insert_mask = mem._route_and_refine(batch)
+    assert insert_mask.tolist() == [False, False, True, True, True, True]
+    # Crucial: novelty_clock must NOT grant second_chance to hit/refined head slot 0!
+    assert mem.queue_second_chance[0].item() == 0.0, "novelty_clock must not protect refined head slots"
+    assert mem._last_insert_second_chance is not None
+    # Borderline insertions (sim=0.55) get 0.0; isolated tail insertions (sim=0.0) get 1.0
+    assert mem._last_insert_second_chance.tolist() == [0.0, 0.0, 1.0, 1.0]
 
-    # Insert 2 more keys: ptr starts at 0 -> must SKIP novel slots 0,1 (granting 2 second chances) and evict 2,3!
-    mem.update_queue(F.normalize(torch.randn(2, 8), dim=1), init_second_chance=torch.zeros(2))
-    assert torch.allclose(mem.queue[:, 0], saved_tail_0), "Novel slot 0 must survive Sweep 1"
-    assert torch.allclose(mem.queue[:, 1], saved_tail_1), "Novel slot 1 must survive Sweep 1"
-    assert mem.last_second_chances_granted.item() == 2.0
-    assert mem.queue_second_chance[0].item() == 0.0 and mem.queue_second_chance[1].item() == 0.0
+    mem.update_queue(batch[insert_mask], init_second_chance=mem._last_insert_second_chance)
+    # Inserted into slots 4,5 (border, sc=0) and 6,7 (tail, sc=1); ptr is now 8
+    assert mem.queue_second_chance[4:6].sum().item() == 0.0
+    assert mem.queue_second_chance[6:8].sum().item() == 2.0
+    saved_tail_6 = mem.queue[:, 6].clone()
+    saved_tail_7 = mem.queue[:, 7].clone()
+
+    # Sweep around the ring with 8 unprotected keys: ptr=8 -> fills 8..11, 0..3 -> ptr=4
+    mem.update_queue(F.normalize(torch.randn(8, 16), dim=1), init_second_chance=torch.zeros(8))
     assert int(mem.queue_ptr.item()) == 4
+
+    # Insert 2 more keys starting at ptr=4: evicts borderline slots 4,5; next 2 evicts 8,9 while SKIPPING tail 6,7!
+    mem.update_queue(F.normalize(torch.randn(4, 16), dim=1), init_second_chance=torch.zeros(4))
+    assert torch.allclose(mem.queue[:, 6], saved_tail_6), "Isolated tail slot 6 must survive Sweep 1"
+    assert torch.allclose(mem.queue[:, 7], saved_tail_7), "Isolated tail slot 7 must survive Sweep 1"
+    assert mem.last_second_chances_granted.item() == 2.0
+    assert mem.queue_second_chance[6:8].sum().item() == 0.0
 
 
 def test_learnable_logit_scale_cam_head_and_parametric_compat():
-    """Learnable 1-scalar logit scale flows gradients, uses zero weight decay, and stays Parametric-compatible."""
+    """Learnable 1-scalar logit scale flows gradients on DINO & iBOT, clamps cleanly, and returns None when disabled."""
+    # Disabled (default): returns None so opted-out Partitioned Sinkhorn-Knopp avoids fp32 upcasting
+    default_head = CAMHead(in_dim=32, out_dim=64, hidden_dim=64, bottleneck_dim=16, nlayers=2)
+    z_def, s_def = default_head(torch.randn(4, 32), return_logit_scale=True)
+    assert z_def.shape == (4, 16) and s_def is None
+
     head = CAMHead(
         in_dim=32,
         out_dim=64,
@@ -410,6 +465,7 @@ def test_learnable_logit_scale_cam_head_and_parametric_compat():
         nlayers=2,
         learnable_logit_scale=True,
         logit_scale_init=1.25,
+        logit_scale_min=0.5,
         logit_scale_max=2.5,
     )
     # Simulate train.py NaN meta-init before init_weights()
@@ -419,11 +475,20 @@ def test_learnable_logit_scale_cam_head_and_parametric_compat():
     assert head.logit_scale_gamma is not None and head.logit_scale_gamma.shape == (16,)
     assert not torch.isnan(head.logit_scale_gamma).any()
 
+    # Verify lower & upper clamping [0.5, 2.5]
+    with torch.no_grad():
+        head.logit_scale_gamma.fill_(10.0)
+        assert abs(head._compute_logit_scale().item() - 2.5) < 1e-5
+        head.logit_scale_gamma.fill_(-10.0)
+        assert abs(head._compute_logit_scale().item() - 0.5) < 1e-5
+        head.logit_scale_gamma.fill_(math.log(1.25))
+
     # Zero weight decay automatically via "gamma" in parameter name
     groups = get_params_groups_with_decay_fsdp(head)
     gamma_groups = [g for g in groups if "logit_scale_gamma" in g["name"]]
     assert len(gamma_groups) == 1 and gamma_groups[0]["wd_multiplier"] == 0.0
 
+    # Gradient flow through forward_global (DINO)
     x = torch.randn(2, 8, 32)
     z_s, s_scale = head(x, return_logit_scale=True)
     assert abs(s_scale.item() - 1.25) < 1e-4
@@ -443,10 +508,26 @@ def test_learnable_logit_scale_cam_head_and_parametric_compat():
     loss.backward()
     assert head.logit_scale_gamma.grad is not None and head.logit_scale_gamma.grad.abs().sum().item() > 0.0
 
-    # ParametricDINOHead must also unpack cleanly when return_logit_scale=True
+    # Gradient flow through forward_local (iBOT)
+    head.zero_grad()
+    zp_s, sp_scale = head(torch.randn(16, 32), return_logit_scale=True)
+    zp_t = F.normalize(torch.randn(16, 16), dim=-1)
+    sp_list, tp_list = mem.forward_local(
+        zp_s,
+        zp_t,
+        student_temp=0.1,
+        teacher_temp=0.07,
+        student_logit_scale=sp_scale,
+        teacher_logit_scale=sp_scale.detach(),
+    )
+    loss_p = sum(-(t * F.log_softmax(s / 0.1, dim=-1)).sum(dim=-1).mean() for s, t in zip(sp_list, tp_list))
+    loss_p.backward()
+    assert head.logit_scale_gamma.grad is not None and head.logit_scale_gamma.grad.abs().sum().item() > 0.0
+
+    # ParametricDINOHead must unpack cleanly when return_logit_scale=True and return None scale
     phead = ParametricDINOHead(in_dim=32, out_dim=64, hidden_dim=64, bottleneck_dim=16, nlayers=2)
     p_out, p_scale = phead(torch.randn(4, 32), return_logit_scale=True)
-    assert p_out.shape == (4, 64) and abs(p_scale.item() - 1.0) < 1e-5
+    assert p_out.shape == (4, 64) and p_scale is None
 
 
 if __name__ == "__main__":

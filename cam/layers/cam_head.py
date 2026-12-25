@@ -70,9 +70,9 @@ class CAMHead(nn.Module):
             if m.bias is not None:
                 nn.init.constant_(m.bias, 0)
 
-    def _compute_logit_scale(self, ref_tensor: torch.Tensor) -> torch.Tensor:
+    def _compute_logit_scale(self) -> torch.Tensor | None:
         if self.logit_scale_gamma is None:
-            return ref_tensor.new_tensor(1.0, dtype=torch.float32)
+            return None
         return self.logit_scale_gamma.float().mean().exp().clamp(self.logit_scale_min, self.logit_scale_max)
 
     def forward(self, x, no_last_layer=False, only_last_layer=False, return_logit_scale: bool = False):
@@ -81,7 +81,7 @@ class CAMHead(nn.Module):
         eps = 1e-6 if x.dtype == torch.float16 else 1e-12
         x = nn.functional.normalize(x, dim=-1, p=2, eps=eps)
         if return_logit_scale:
-            return x, self._compute_logit_scale(x)
+            return x, self._compute_logit_scale()
         return x
 
 
@@ -125,7 +125,7 @@ class ParametricDINOHead(CAMHead):
         if not no_last_layer:
             x = self.last_layer(x)
         if return_logit_scale:
-            return x, x.new_tensor(1.0, dtype=torch.float32)
+            return x, None
         return x
 
 

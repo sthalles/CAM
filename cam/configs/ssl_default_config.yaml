@@ -17,6 +17,7 @@ dino:
   head_hidden_dim: 2048
   head_learnable_logit_scale: false
   head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
   head_logit_scale_max: 2.5
   koleo_loss_weight: 0.1
   koleo_loss_distributed: false
@@ -47,6 +48,7 @@ ibot:
   head_hidden_dim: 2048
   head_learnable_logit_scale: false
   head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
   head_logit_scale_max: 2.5
 gram:
   use_loss: false # (bool) if true gram is used, else not

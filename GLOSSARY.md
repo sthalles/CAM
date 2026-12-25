@@ -35,7 +35,7 @@ The vectorized prototype update driven by the **Dustbin Unbalanced Optimal Trans
 _Avoid_: Last-write refinement, hard-capped refinement
 
 **OT-Load Clock Eviction** / **Novelty-Protected Clock Eviction**:
-The $O(1)$ second-chance FIFO replacement policy bounded by a **Staleness Cap**. Under `eviction_mode: clock`, recently refined slots with transport mass $w_j \ge \theta_{\text{clock}}$ receive a second chance; under `eviction_mode: novelty_clock`, newly inserted slots whose backbone isolation exceeds the batch median start with `second_chance = 1.0`, giving rare/tail prototypes $2\times$ the retention lifetime of borderline redundant insertions without fixed thresholds or labels.
+The $O(1)$ second-chance FIFO replacement policy bounded by a **Staleness Cap**. Under `eviction_mode: clock`, recently refined slots with transport mass $w_j \ge \theta_{\text{clock}}$ receive a second chance; under `eviction_mode: novelty_clock`, hit-slot protection is disabled and newly inserted slots whose routing-space isolation is at or above the median among newly inserted queries start with `second_chance = 1.0`, giving rare/isolated prototypes $2\times$ the retention lifetime of borderline redundant insertions without fixed thresholds or labels.
 _Avoid_: Pure FIFO, Semantic Razor eviction
 
 **Backbone-Guided (`pre_head`) Routing**:

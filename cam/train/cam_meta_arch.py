@@ -82,6 +82,7 @@ class CAMMetaArch(nn.Module):
             nlayers=cfg.dino.head_nlayers,
             learnable_logit_scale=cfg.dino.get("head_learnable_logit_scale", False),
             logit_scale_init=cfg.dino.get("head_logit_scale_init", 1.0),
+            logit_scale_min=cfg.dino.get("head_logit_scale_min", 0.5),
             logit_scale_max=cfg.dino.get("head_logit_scale_max", 2.5),
         )
         student_model_dict["cam_head"] = cam_head_class()
@@ -129,6 +130,7 @@ class CAMMetaArch(nn.Module):
             nlayers=cfg.ibot.head_nlayers,
             learnable_logit_scale=cfg.ibot.get("head_learnable_logit_scale", False),
             logit_scale_init=cfg.ibot.get("head_logit_scale_init", 1.0),
+            logit_scale_min=cfg.ibot.get("head_logit_scale_min", 0.5),
             logit_scale_max=cfg.ibot.get("head_logit_scale_max", 2.5),
         )
         student_model_dict["ibot_head"] = ibot_head_class()
@@ -365,6 +367,10 @@ class CAMMetaArch(nn.Module):
             hidden_dim=distillation_cfg.dino.head_hidden_dim,
             bottleneck_dim=distillation_cfg.dino.head_bottleneck_dim,
             nlayers=distillation_cfg.dino.head_nlayers,
+            learnable_logit_scale=distillation_cfg.dino.get("head_learnable_logit_scale", False),
+            logit_scale_init=distillation_cfg.dino.get("head_logit_scale_init", 1.0),
+            logit_scale_min=distillation_cfg.dino.get("head_logit_scale_min", 0.5),
+            logit_scale_max=distillation_cfg.dino.get("head_logit_scale_max", 2.5),
         )
         teacher_model_dict["ibot_head"] = CAMHead(
             in_dim=embed_dim,
@@ -372,6 +378,10 @@ class CAMMetaArch(nn.Module):
             hidden_dim=distillation_cfg.ibot.head_hidden_dim,
             bottleneck_dim=distillation_cfg.ibot.head_bottleneck_dim,
             nlayers=distillation_cfg.ibot.head_nlayers,
+            learnable_logit_scale=distillation_cfg.ibot.get("head_learnable_logit_scale", False),
+            logit_scale_init=distillation_cfg.ibot.get("head_logit_scale_init", 1.0),
+            logit_scale_min=distillation_cfg.ibot.get("head_logit_scale_min", 0.5),
+            logit_scale_max=distillation_cfg.ibot.get("head_logit_scale_max", 2.5),
         )
         self.teacher = nn.ModuleDict(teacher_model_dict)
 

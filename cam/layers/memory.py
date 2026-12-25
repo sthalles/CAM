@@ -143,6 +143,27 @@ class Memory(BaseMemory):
                 f"iters={self.ot_iters}, topk={self.ot_topk}, cap={self.ot_slot_capacity}"
             )
 
+    @staticmethod
+    def _scatter_weighted_sum(
+        weights: torch.Tensor, values: torch.Tensor, inv_flat: torch.Tensor, num_slots: int
+    ) -> torch.Tensor:
+        weighted = (weights.unsqueeze(-1) * values.unsqueeze(1)).reshape(-1, values.shape[1])
+        out = torch.zeros((num_slots, values.shape[1]), device=values.device, dtype=torch.float32)
+        out.index_add_(0, inv_flat, weighted)
+        return out
+
+    @staticmethod
+    def _ema_refine_bank(
+        bank: torch.Tensor,
+        act_slots: torch.Tensor,
+        weighted_sums: torch.Tensor,
+        keep: torch.Tensor,
+    ) -> None:
+        centroids = F.normalize(weighted_sums, dim=1, eps=1e-8)
+        old_protos = bank[:, act_slots].float().T
+        updated = F.normalize(keep * old_protos + (1.0 - keep) * centroids, dim=1, eps=1e-8)
+        bank[:, act_slots] = updated.T.to(bank.dtype)
+
     @torch.no_grad()
     def _solve_dustbin_uot_full(
         self,
@@ -154,11 +175,18 @@ class Memory(BaseMemory):
 
         Searches 100% of the routing bank (`Z_route @ M_route`), extracts each query's
         exact top-k_ot nearest slots, and solves log-domain Partial/Unbalanced Sinkhorn.
-        When `routing_space == "pre_head"`, `query_embeds` are normalized backbone features
-        and `proto_embeds` are post-head features refined with the exact same transport plan.
+        When `routing_space == "pre_head"` and `proto_embeds` is provided alongside
+        backbone `query_embeds`, `query_embeds` are matched against `self.routing_queue`
+        while `proto_embeds` are aggregated under the exact same transport plan. If
+        `proto_embeds is None`, falls back cleanly to `self.queue` so callers passing
+        post-head embeddings never hit a dimension mismatch.
         """
         Z_route = F.normalize(query_embeds.detach().float(), dim=1, eps=1e-8)
-        use_pre_queue = self.routing_space == "pre_head" and self.routing_queue is not None
+        use_pre_queue = (
+            proto_embeds is not None
+            and self.routing_space == "pre_head"
+            and self.routing_queue is not None
+        )
         Z_proto = Z_route if proto_embeds is None else proto_embeds.detach().float()
         B, D_route = Z_route.shape
         D_proto = Z_proto.shape[1]
@@ -221,15 +249,10 @@ class Memory(BaseMemory):
         slot_mass = torch.zeros((U,), device=device, dtype=torch.float32)
         slot_mass.index_add_(0, inv_flat, P_flat)
 
-        weighted_Z_proto = (P_slots.unsqueeze(-1) * Z_proto.unsqueeze(1)).reshape(-1, D_proto)
-        slot_weighted_proto_sum = torch.zeros((U, D_proto), device=device, dtype=torch.float32)
-        slot_weighted_proto_sum.index_add_(0, inv_flat, weighted_Z_proto)
-
-        slot_weighted_route_sum = None
-        if use_pre_queue:
-            weighted_Z_route = (P_slots.unsqueeze(-1) * Z_route.unsqueeze(1)).reshape(-1, D_route)
-            slot_weighted_route_sum = torch.zeros((U, D_route), device=device, dtype=torch.float32)
-            slot_weighted_route_sum.index_add_(0, inv_flat, weighted_Z_route)
+        slot_weighted_proto_sum = self._scatter_weighted_sum(P_slots, Z_proto, inv_flat, U)
+        slot_weighted_route_sum = (
+            self._scatter_weighted_sum(P_slots, Z_route, inv_flat, U) if use_pre_queue else None
+        )
 
         return unique_slots, slot_mass, slot_weighted_proto_sum, slot_weighted_route_sum, q_dustbin, max_sim
 
@@ -273,21 +296,12 @@ class Memory(BaseMemory):
                     torch.tensor(self.refinement_momentum, device=device, dtype=torch.float32),
                     act_mass,
                 ).unsqueeze(1)
-                centroids = F.normalize(slot_weighted_sum[active], dim=1, eps=1e-8)
-                old_protos = self.queue[:, act_slots].float().T
-                updated = F.normalize(keep * old_protos + (1.0 - keep) * centroids, dim=1, eps=1e-8)
-                self.queue[:, act_slots] = updated.T.to(self.queue.dtype)
-
+                self._ema_refine_bank(self.queue, act_slots, slot_weighted_sum[active], keep)
                 if use_pre_queue and slot_weighted_route_sum is not None:
-                    route_centroids = F.normalize(slot_weighted_route_sum[active], dim=1, eps=1e-8)
-                    old_route = self.routing_queue[:, act_slots].float().T
-                    updated_route = F.normalize(
-                        keep * old_route + (1.0 - keep) * route_centroids, dim=1, eps=1e-8
-                    )
-                    self.routing_queue[:, act_slots] = updated_route.T.to(self.routing_queue.dtype)
+                    self._ema_refine_bank(self.routing_queue, act_slots, slot_weighted_route_sum[active], keep)
 
-            # Record OT load & second-chance flags (standard LRU Clock protects hit slots;
-            # novelty_clock instead protects high-isolation insertions at write time).
+            # Record OT load & second-chance flags (OT-Load Clock protects hit slots;
+            # Novelty-Protected Clock instead protects high-isolation insertions at write time).
             self.queue_usage[act_slots] += act_mass
             hit_slots = act_slots[act_mass >= self.clock_hit_threshold]
             if hit_slots.numel() > 0:
@@ -361,7 +375,8 @@ class Memory(BaseMemory):
 
             self.queue_usage[unique_slots] += counts
             self.queue_last_hit_age[unique_slots] = self.queue_age[unique_slots]
-            self.queue_second_chance[unique_slots] = 1.0
+            if self.eviction_mode == "clock":
+                self.queue_second_chance[unique_slots] = 1.0
             self.last_ot_active_slots.fill_(float(U))
 
             if self.refinement_update:

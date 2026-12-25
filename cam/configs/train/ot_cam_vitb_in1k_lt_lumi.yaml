@@ -17,6 +17,7 @@ dino:
   head_hidden_dim: 2048
   head_learnable_logit_scale: true
   head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
   head_logit_scale_max: 2.5
   koleo_loss_weight: 0.1
   koleo_loss_distributed: false
@@ -47,6 +48,7 @@ ibot:
   head_hidden_dim: 2048
   head_learnable_logit_scale: true
   head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
   head_logit_scale_max: 2.5
 gram:
   use_loss: false
@@ -199,7 +201,7 @@ global_memory:
   head_bottleneck_dim: 256
   target_update_size: 512
   refinement_ratio: 0.50
-  refinement_momentum: 0.90
+  refinement_momentum: 0.92
   threshold_initial: 0.35
   threshold_min: 0.0
   threshold_max: 1.05
@@ -215,8 +217,7 @@ global_memory:
   skip_refined_insertion: true
 local_memory:
   routing_mode: dustbin_uot
-  routing_space: post_head
-  eviction_mode: novelty_clock
+  eviction_mode: clock
   partition_size: 1024
   num_tasks: 8
   memory_size: 32768
