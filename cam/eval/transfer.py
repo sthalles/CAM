@@ -126,6 +126,52 @@ class _CUB200Dataset(Dataset):
         return self.transform(Image.open(path).convert("RGB")), label
 
 
+class _StanfordCarsDataset(Dataset):
+    """Stanford Cars loader supporting nested Kaggle-style `cars_{train,test}/cars_{train,test}` layouts."""
+
+    def __init__(self, root: Path, train: bool, transform) -> None:
+        import scipy.io as sio
+
+        self.transform = transform
+        split = "train" if train else "test"
+        ann_name = "cars_train_annos.mat" if train else "cars_test_annos_withlabels.mat"
+        ann_path = root / "devkit" / ann_name
+        if not ann_path.exists():
+            raise FileNotFoundError(f"Missing Stanford Cars annotation file: {ann_path}")
+
+        nested_dir = root / f"cars_{split}" / f"cars_{split}"
+        flat_dir = root / f"cars_{split}"
+        img_dir = nested_dir if nested_dir.is_dir() else flat_dir
+        if not img_dir.is_dir():
+            raise FileNotFoundError(f"Missing Stanford Cars image directory: {img_dir}")
+
+        annos = sio.loadmat(str(ann_path))["annotations"][0]
+        self.samples: List[Tuple[Path, int]] = [
+            (img_dir / str(row["fname"][0]), int(row["class"][0, 0]) - 1) for row in annos
+        ]
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, idx: int):
+        path, label = self.samples[idx]
+        return self.transform(Image.open(path).convert("RGB")), label
+
+
+def _load_stanford_cars(data_root: Path, transform) -> Tuple[Dataset, Dataset]:
+    try:
+        return (
+            tv_datasets.StanfordCars(str(data_root), split="train", transform=transform, download=False),
+            tv_datasets.StanfordCars(str(data_root), split="test", transform=transform, download=False),
+        )
+    except (FileNotFoundError, RuntimeError):
+        cars_root = data_root / "stanford_cars"
+        return (
+            _StanfordCarsDataset(cars_root, train=True, transform=transform),
+            _StanfordCarsDataset(cars_root, train=False, transform=transform),
+        )
+
+
 def _load_caltech101(data_root: Path, transform) -> Tuple[Dataset, Dataset]:
     tr_dir = data_root / "caltech101" / "train"
     te_dir = data_root / "caltech101" / "test"
@@ -180,10 +226,7 @@ _TRANSFER_LOADERS: Dict[str, Callable[[Path, Compose], Tuple[Dataset, Dataset]]]
         ),
         tv_datasets.Flowers102(str(r), split="test", transform=t, download=False),
     ),
-    "cars": lambda r, t: (
-        tv_datasets.StanfordCars(str(r), split="train", transform=t, download=False),
-        tv_datasets.StanfordCars(str(r), split="test", transform=t, download=False),
-    ),
+    "cars": _load_stanford_cars,
     "sun397": lambda r, t: (
         tv_datasets.ImageFolder(str(r / "SUN397" / "train"), transform=t),
         tv_datasets.ImageFolder(str(r / "SUN397" / "test"), transform=t),

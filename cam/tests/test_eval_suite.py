@@ -201,6 +201,14 @@ def test_eval_sbatch_scripts_use_small_g_and_scratch_outputs():
             assert "SINGULARITYENV_MIOPEN_USER_DB_PATH=" in content, f"{rel_path} must isolate MIOpen cache to /tmp"
 
 
+def test_depth_eval_entrypoint_imports_cleanly():
+    """cam.eval.depth.run must import without optional cam.hub dependencies."""
+    import importlib
+
+    mod = importlib.import_module("cam.eval.depth.run")
+    assert hasattr(mod, "benchmark_launcher")
+
+
 def test_eval_entrypoints_calling_model_loader_enable_distributed():
     """Every cam/eval/*.py module invoking load_model_and_context must initialize distributed via job_context or enable()."""
     eval_dir = REPO_ROOT / "cam" / "eval"

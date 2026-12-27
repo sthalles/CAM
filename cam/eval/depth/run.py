@@ -22,7 +22,6 @@ from cam.eval.depth.train import train_model_with_backbone
 from cam.eval.helpers import args_dict_to_dataclass, cli_parser, write_results
 from cam.eval.setup import load_model_and_context
 from cam.run.init import job_context
-from cam.hub.depthers import _get_depther_config, dinov3_vit7b16_dd
 
 RESULTS_FILENAME = "results-depth.csv"
 MAIN_METRICS = [".*_abs_rel", ".*_a1", ".*_rmse"]
@@ -91,6 +90,8 @@ def benchmark_launcher(eval_args: dict[str, Any]) -> dict[str, Any]:
 
     config_autocast_dtype = depth_config.model_dtype.autocast_dtype if depth_config.model_dtype is not None else None
     if depth_config.load_from == "dinov3_vit7b16_dd":
+        from cam.hub.depthers import _get_depther_config, dinov3_vit7b16_dd
+
         with torch.device("cuda" if torch.cuda.is_available() else "cpu"):
             autocast_dtype = config_autocast_dtype or torch.float32
             # override config parameters with those of the pretrained depther
