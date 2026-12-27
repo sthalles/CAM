@@ -49,7 +49,7 @@ Per project compute policy, **do not launch Standard Parametric DINOv3 balanced 
 | **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 100 ep | Yes (IN-1K `79.1 / 76.9`, ROx/RPar, DAVIS, Copydays, ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_100ep.pth` |
 | **Parametric DINOv3 ViT-B/16** | Balanced IN-1K, 400 ep | Yes (IN-1K `80.8 / 78.8`, Full suite incl. NYU Depth & ADE20K) | *Pending copy from user* → `/scratch/project_465003462/thalles/CAM/baselines/dinov3_vitb_400ep.pth` |
 | **Prior IEEE TIP CAM ViT-B/16** | Balanced IN-1K, 100 / 400 ep | Yes (`logs/`, IEEE TIP PDF) | *Optional — pending user confirmation* |
-| **MaSSL++ (Passive FIFO) ViT-B/16** | Balanced IN-1K, 100 ep | Complete (k-NN `78.08 / 78.09%`; Linear `79.68%` on Fox) | LUMI `/scratch/.../fifo_vitb_100ep/`, Fox `checkpoints/fifo_vitb_100ep/`, Local `experiments/fifo_vitb_100ep/` |
+| **MaSSL++ (Passive FIFO) ViT-B/16** | Balanced IN-1K, 100 ep | Complete (k-NN `78.08 / 78.09%`; Linear `79.61%` on Fox) | LUMI `/scratch/.../fifo_vitb_100ep/`, Fox `checkpoints/fifo_vitb_100ep/`, Local `experiments/fifo_vitb_100ep/` |
 | **MaSSL++ (Passive FIFO) ViT-B/16** | Balanced IN-1K, 400 ep | No (only 50ep in prior paper) | *Pending confirmation / Ticket 08* |
 
 ### 1.5 Editorial & Protocol Mismatches Logged for ICML Manuscript
