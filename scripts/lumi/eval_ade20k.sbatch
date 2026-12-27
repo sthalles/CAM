@@ -1,14 +1,14 @@
 #!/bin/bash
-# Frozen ADE20K linear semantic segmentation on LUMI small-g (<=8 GPUs).
+# Frozen ADE20K linear semantic segmentation on LUMI small-g (1 GPU, global BS = 16).
 # Usage:
 #   sbatch scripts/lumi/eval_ade20k.sbatch <EVAL_NAME> <CONFIG_YAML> <CKPT_PATH> [ADE20K_ROOT] [TOTAL_ITERS]
 #SBATCH --account=project_465003462
 #SBATCH --partition=small-g
 #SBATCH --nodes=1
-#SBATCH --gpus-per-node=8
+#SBATCH --gpus-per-node=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=56
-#SBATCH --mem=480G
+#SBATCH --cpus-per-task=7
+#SBATCH --mem=60G
 #SBATCH --time=06:00:00
 #SBATCH --job-name=cam-eval-ade20k
 #SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out
@@ -33,7 +33,9 @@ source /project/project_465003462/thalles/CAM/scripts/lumi/_common_env.sh
 OUT="/scratch/project_465003462/thalles/CAM/eval/$EVAL_NAME/ade20k"
 mkdir -p "$OUT"
 
-echo "=== Frozen ADE20K Linear Seg Eval: $EVAL_NAME | GPUs=$NPROC | Root=$ADE20K_ROOT ==="
+GLOBAL_BS=16
+BS_PER_GPU=$((GLOBAL_BS / NPROC))
+echo "=== Frozen ADE20K Linear Seg Eval: $EVAL_NAME | GPUs=$NPROC | BS=${BS_PER_GPU}x${NPROC}=${GLOBAL_BS} | Root=$ADE20K_ROOT ==="
 
 singularity exec \
   -B "$OVERLAY:/user-software:image-src=/" \
@@ -52,6 +54,7 @@ singularity exec \
       --pretrained-weights '$CKPT_PATH' \
       --data-root '$ADE20K_ROOT' \
       --output-dir '$OUT' \
+      --batch-size $BS_PER_GPU \
       --total-iters $TOTAL_ITERS
   "
 

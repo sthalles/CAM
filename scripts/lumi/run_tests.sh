@@ -19,7 +19,7 @@ singularity exec \
     set -euo pipefail
     cd '$CODE'
     if python -c 'import ruff' 2>/dev/null; then
-      python -m ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/loss/ibot_patch_loss.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/eval/metrics/classification.py cam/eval/segmentation.py cam/eval/davis.py cam/eval/retrieval.py cam/eval/transfer.py cam/eval/generate_ade20k_lists.py cam/tests/ scripts/lumi/validate_nonuniform_datasets.py
+      python -m ruff check cam/layers/base.py cam/layers/memory.py cam/layers/cam_head.py cam/train/cam_meta_arch.py cam/loss/ibot_patch_loss.py cam/data/datasets/image_net_quix.py cam/fsdp/ac_compile_parallelize.py cam/eval/metrics/classification.py cam/eval/segmentation.py cam/eval/depth/train.py cam/eval/davis.py cam/eval/retrieval.py cam/eval/transfer.py cam/eval/generate_ade20k_lists.py cam/tests/ scripts/lumi/validate_nonuniform_datasets.py
     else
       echo '[NOTE] ruff not in mounted cam-env.sqsh (rebuild via scripts/lumi/build_env.sh between SLURM runs).'
     fi

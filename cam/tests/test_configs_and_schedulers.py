@@ -173,3 +173,11 @@ def test_cluster_sbatch_safety_and_minimum_gpu_contracts():
             "scripts/fox/eval_depth_nyu.sbatch",
         ):
             assert "#SBATCH --gres=gpu:1" in content, f"{rel_path}: frozen dense/fast eval must use minimum 1-GPU allocation"
+
+    for rel_path in (
+        "scripts/lumi/eval_ade20k.sbatch",
+        "scripts/lumi/eval_depth_nyu.sbatch",
+    ):
+        content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert "#SBATCH --gpus-per-node=1" in content, f"{rel_path}: LUMI frozen dense eval must use minimum 1-GPU allocation"
+        assert "GLOBAL_BS=16" in content, f"{rel_path}: LUMI frozen dense eval must preserve GLOBAL_BS=16 parity"

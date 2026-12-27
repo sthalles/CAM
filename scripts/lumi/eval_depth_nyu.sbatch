@@ -1,15 +1,15 @@
 #!/bin/bash
-# Frozen NYU Depth v2 linear depth estimation on LUMI small-g (<=8 GPUs).
+# Frozen NYU Depth v2 linear depth estimation on LUMI small-g (1 GPU, global BS = 16).
 # Usage:
 #   sbatch scripts/lumi/eval_depth_nyu.sbatch <EVAL_NAME> <CONFIG_YAML> <CKPT_PATH> [NYU_ROOT] [TOTAL_ITER]
 #SBATCH --account=project_465003462
 #SBATCH --partition=small-g
 #SBATCH --nodes=1
-#SBATCH --gpus-per-node=8
+#SBATCH --gpus-per-node=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=56
-#SBATCH --mem=480G
-#SBATCH --time=04:00:00
+#SBATCH --cpus-per-task=7
+#SBATCH --mem=60G
+#SBATCH --time=06:00:00
 #SBATCH --job-name=cam-eval-nyu
 #SBATCH --output=/scratch/project_465003462/thalles/CAM/slurm-%x-%j.out
 
@@ -32,7 +32,9 @@ source /project/project_465003462/thalles/CAM/scripts/lumi/_common_env.sh
 OUT="/scratch/project_465003462/thalles/CAM/eval/$EVAL_NAME/nyu_depth"
 mkdir -p "$OUT"
 
-echo "=== Frozen NYU Depth Eval: $EVAL_NAME | GPUs=$NPROC | Root=$NYU_ROOT | Ckpt=$CKPT_PATH ==="
+GLOBAL_BS=16
+BS_PER_GPU=$((GLOBAL_BS / NPROC))
+echo "=== Frozen NYU Depth Eval: $EVAL_NAME | GPUs=$NPROC | BS=${BS_PER_GPU}x${NPROC}=${GLOBAL_BS} | Root=$NYU_ROOT | Ckpt=$CKPT_PATH ==="
 
 singularity exec \
   -B "$OVERLAY:/user-software:image-src=/" \
@@ -51,6 +53,7 @@ singularity exec \
       model.config_file='$CONFIG_FILE' \
       model.pretrained_weights='$CKPT_PATH' \
       datasets.root='$NYU_ROOT' \
+      bs=$BS_PER_GPU \
       n_gpus=$NPROC \
       scheduler.total_iter=$TOTAL_ITER \
       output_dir='$OUT'

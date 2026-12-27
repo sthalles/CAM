@@ -36,9 +36,9 @@ Check all open clusters at once with `bash scripts/check_clusters.sh`, and push 
 
 ### Verified Gold-Standard GH200 Recipe (`scripts/olivia/train_in1k_lt.sbatch`)
 - **Minimum-GPU allocation**: **`2× GH200 120GB`** (`bs=512/GPU`, global BS `1,024`) with selective AC (`train.checkpointing=true train.checkpointing_full=false`), `train.compile=true`, `36` Grace CPUs (`14` workers/GPU, `prefetch_factor=1` via `cam/data/loaders.py`), and `240G` RAM.
-- **Measured throughput & VRAM (ViT-B/16 ImageNet-LT, 800 ep = 90,400 steps)**:
-  - **OT-CAM / `MaSSL++`**: `1.55–1.65 s/iter` (`data = 0.06–0.15s`), **`21.4 GiB / 120 GiB` VRAM**, ~`40h` (~`80 GPU-h`).
-  - **Parametric DINOv3**: `1.52–1.75 s/iter`, **`49.8 GiB / 120 GiB` VRAM** (`2.3×` higher VRAM due to 67M `last_layer` weights + optimizer states).
+- **Measured throughput & VRAM (ViT-B/16 ImageNet-LT, 400 ep = 45,200 steps — optimal over 800 ep which overfits by `-1.6%` to `-2.6%`)**:
+  - **OT-CAM v3 / `MaSSL++`**: `1.55–1.65 s/iter` (`data = 0.06–0.15s`), **`21.4 GiB / 120 GiB` VRAM**, ~`22.9h` (~`46 GPU-h`).
+  - **Parametric DINOv3**: `1.52–1.75 s/iter`, **`49.8 GiB / 120 GiB` VRAM** (`2.3×` higher VRAM due to 67M `last_layer` weights + optimizer states), ~`24.2h` (~`48 GPU-h`).
 - **Port & Triton hygiene**: Always pick an ephemeral port (`pick_free_port`) on shared mixed nodes, isolate `CUDA_FIX_DIR="/tmp/cuda_fix_${SLURM_JOB_ID}"`, and preload `/usr/local/cuda/compat/lib.real/libcuda.so.1` for Triton `torch.compile`.
 
 ---
@@ -47,7 +47,7 @@ Check all open clusters at once with `bash scripts/check_clusters.sh`, and push 
 
 ### Layout & Environment
 - **Repo**: `/fp/projects01/ec35/homes/ec-thallesss/representation_learning/src/methods/OT-CAM`
-- **Conda env**: `/fp/homes01/u01/ec-thallesss/.conda/envs/pt2` (`torch 2.6.0+cu124`, `torchvision`, `omegaconf`, `quixdata`, `torchmetrics`, `sklearn`, `submitit`, `termcolor`; no `pytest`, run test modules directly with `python cam/tests/test_ot_cam.py`).
+- **Conda env**: `/fp/homes01/u01/ec-thallesss/.conda/envs/pt2` (`torch 2.6.0+cu124`, `torchvision`, `omegaconf`, `quixdata`, `torchmetrics`, `sklearn`, `submitit`, `termcolor`; run the full suite via `python cam/tests/run_all.py`).
 - **Networking**: Set `NCCL_IB_DISABLE=1` always on single-node jobs, and `NCCL_P2P_DISABLE=1` on non-H100/H200 GPUs (RTX 3090, A100, A40, L40S). Always use `pick_free_port` to prevent `EADDRINUSE` on shared nodes.
 - **Shared-node I/O rule**: Do **not** run two heavy ImageNet tar-reading evaluations concurrently on the same `rtx_3090` node (e.g., `gpu-11`) — 40 competing DataLoader workers double iter time (`2.45s → 5.08s`); chain them with `--dependency=afterany:<JOBID>`.
 
@@ -59,4 +59,9 @@ All downstream datasets for Ticket 03/05/08 evaluations are already staged read-
 - **DAVIS 2017**: `/fp/projects01/ec35/data/davis2017/DAVIS`
 - **Retrieval (ROx / RPar / Copydays)**: `/fp/projects01/ec35/data/revisitop/data/datasets`, `/fp/projects01/ec35/data/copydays`
 - **8-Dataset Transfer**: `CUB_200_2011`, `fgvc-aircraft-2013b`, `caltech101`, `oxford-iiit-pet`, `dtd`, `food-101`, `flowers-102`, `stanford_cars` (plus `sun`) under `/fp/projects01/ec35/data/`
-- **Launchers**: `scripts/fox/eval_in1k_linear.sbatch` (4× RTX 3090, `bs=256×4=1,024`, `train.resume=true`, `20h` limit) and `scripts/fox/train_in1k_lt.sbatch`.
+- **Launchers**:
+  - `scripts/fox/eval_fast_suite.sbatch` (1 GPU, `4h`: DAVIS 2017 + ROx/RPar/Copydays + 8-Dataset Transfer)
+  - `scripts/fox/eval_ade20k.sbatch` (1 GPU, `6h`, `bs=16`: ADE20K 40k-iter linear seg)
+  - `scripts/fox/eval_depth_nyu.sbatch` (1 GPU, `6h`, `bs=16`: NYU Depth 38.4k-iter linear depth)
+  - `scripts/fox/eval_in1k_linear.sbatch` (4× RTX 3090, `bs=256×4=1,024`, `train.resume=true`, `20h`: IN-1K k-NN + Linear)
+  - `scripts/fox/train_in1k_lt.sbatch` (opportunistic LT pre-training)

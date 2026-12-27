@@ -7,6 +7,7 @@ Judgement-based standards enforced during `/code-review`. Mechanical lint/test c
 - **Preserve Partitioned Sinkhorn-Knopp Loss**: Changes to memory routing or eviction must leave the multi-task (`num_tasks`) random-partitioned Sinkhorn-Knopp student–teacher loss untouched to prevent mode collapse (see `docs/adr/0003-dustbin-uot-memory-routing.md`).
 - **Keep code, glossary, and ADRs 1-to-1**: Use canonical terms from `GLOSSARY.md` (avoid deprecated synonyms like "Content-Addressable Memory" or "Semantic Razor"). Do not introduce dead projection-head parameters or inactive eviction modules.
 - **Meta-init & FSDP buffer safety**: Register memory counters, pointers, and label buffers as floating-point tensors so `train.py`'s `NaN` meta-init check never overflows, and broadcast every mutable memory buffer from Rank 0.
+- **Zero-overhead opt-out & fallback contracts**: Opted-out head/memory features (e.g., `head_learnable_logit_scale: false`) must return `None` rather than identity tensors that upcast `bf16` logits to `fp32` or attach extra autograd nodes; optional auxiliary routing inputs (`proto_embeds`) must guard fallback paths before matmuls.
 - **Sync `train.py` source snapshots**: Whenever adding or removing modules under `cam/layers/` or `cam/loss/`, verify `train.py`'s startup `shutil.copyfile` list stays consistent.
 
 ## Cluster & Data Safety
