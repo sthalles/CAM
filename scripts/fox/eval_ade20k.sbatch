@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Frozen ADE20K linear semantic segmentation on Fox (ec35 / accel, 4 GPUs).
-# Preserves exact DINOv3 / prior CAM global batch size = 16 (4 GPUs x 4 = 2 x 8)
+# Frozen ADE20K linear semantic segmentation on Fox (ec35 / accel, 1 GPU).
+# Preserves exact DINOv3 / prior CAM global batch size = 16 (1 GPU x 16 = 2 x 8)
 # across 40,000 iterations with WarmupOneCycleLR (warmup=1,500) and sliding-window eval.
+# Frozen ViT-B/16 + linear head fits comfortably in ~8 GB VRAM on a single GPU.
 #
 # Usage:
 #   sbatch scripts/fox/eval_ade20k.sbatch <EVAL_NAME> <CONFIG_YAML> <CKPT_PATH> [TOTAL_ITERS]
@@ -10,10 +11,10 @@
 #SBATCH --partition=accel
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=20
-#SBATCH --mem=64G
-#SBATCH --gres=gpu:4
-#SBATCH --time=12:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --gres=gpu:1
+#SBATCH --time=06:00:00
 #SBATCH --output=runs/slurm_ade20k_%x_%j.log
 
 set -euo pipefail
@@ -50,7 +51,7 @@ pick_free_port() {
   python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
 
-NPROC=${SLURM_GPUS_ON_NODE:-4}
+NPROC=${SLURM_GPUS_ON_NODE:-1}
 GLOBAL_BS=16
 BS_PER_GPU=$((GLOBAL_BS / NPROC))
 PORT=$(pick_free_port)

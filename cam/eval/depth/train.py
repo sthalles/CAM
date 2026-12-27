@@ -194,7 +194,7 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
         split="train",
         batch_size=config.bs,
         n_gpus=n_gpus,
-        num_workers=n_gpus,
+        num_workers=max(4, n_gpus),
         use_init_fn=True,
     )
 
@@ -205,7 +205,7 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
         split="val",
         batch_size=1,
         n_gpus=n_gpus,
-        num_workers=n_gpus,
+        num_workers=max(2, n_gpus),
     )
 
     # 4- define criterion

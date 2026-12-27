@@ -167,3 +167,9 @@ def test_cluster_sbatch_safety_and_minimum_gpu_contracts():
         if "train_" in rel_path:
             assert "rm -rf" in content and "/ckpt" in content, f"{rel_path}: must auto-prune ckpt/ on clean completion"
             assert "GLOBAL_BS=1024" in content, f"{rel_path}: must preserve GLOBAL_BS=1024 parity"
+        if rel_path in (
+            "scripts/fox/eval_fast_suite.sbatch",
+            "scripts/fox/eval_ade20k.sbatch",
+            "scripts/fox/eval_depth_nyu.sbatch",
+        ):
+            assert "#SBATCH --gres=gpu:1" in content, f"{rel_path}: frozen dense/fast eval must use minimum 1-GPU allocation"
