@@ -105,6 +105,7 @@ def load_backbone_from_dcp_checkpoint(
     metadata_keys: set[str] | None = None,
 ) -> None:
     """Load an unsharded teacher backbone directly from a full training PyTorch DCP checkpoint (`model.model_ema.backbone.*`)."""
+    import inspect
     import torch.distributed.checkpoint as dcp
     import torch.distributed.checkpoint.filesystem as dcpfs
 
@@ -126,12 +127,27 @@ def load_backbone_from_dcp_checkpoint(
         )
 
     load_targets = {f"{inner_prefix}{k}": v.clone() for k, v in model_sd.items()}
-    dcp.load(
-        {"model": load_targets},
-        storage_reader=reader,
-        planner=dcp.default_planner.DefaultLoadPlanner(allow_partial_load=True),
-        no_dist=no_dist,
-    )
+    planner = dcp.default_planner.DefaultLoadPlanner(allow_partial_load=True)
+    if "no_dist" in inspect.signature(dcp.load).parameters:
+        dcp.load(
+            {"model": load_targets},
+            storage_reader=reader,
+            planner=planner,
+            no_dist=no_dist,
+        )
+    elif no_dist:
+        dcp.state_dict_loader._load_state_dict(
+            {"model": load_targets},
+            storage_reader=reader,
+            planner=planner,
+            no_dist=True,
+        )
+    else:
+        dcp.load(
+            {"model": load_targets},
+            storage_reader=reader,
+            planner=planner,
+        )
     unwrapped = {k: load_targets[f"{inner_prefix}{k}"] for k in model_sd}
     model.load_state_dict(unwrapped, strict=True)
     logger.info("Loaded backbone (%d tensors, prefix='model.%s') from DCP checkpoint %s", len(unwrapped), inner_prefix, ckpt_dir)

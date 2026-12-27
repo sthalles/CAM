@@ -162,11 +162,13 @@ def test_results_save_from_dict_writes_csv_with_shot_splits(tmp_path: Path):
     )
     lines = csv_path.read_text(encoding="utf-8").strip().splitlines()
     assert lines[0] == "20 Top 1,20 Many Top 1,20 Medium Top 1,20 Few Top 1"
-    assert lines[1] == "55.0,65.0,52.0,38.0"
+    assert [float(v) for v in lines[1].split(",")] == [55.0, 65.0, 52.0, 38.0]
 
 
 def test_load_backbone_from_full_training_dcp_checkpoint(tmp_path: Path):
     """load_backbone_from_dcp_checkpoint extracts model_ema.backbone cleanly from full training DCP ckpts."""
+    import inspect
+
     torch.manual_seed(0)
     src_backbone = nn.Sequential(nn.Linear(8, 16), nn.ReLU(), nn.Linear(16, 4))
     full_model = nn.ModuleDict(
@@ -177,11 +179,12 @@ def test_load_backbone_from_full_training_dcp_checkpoint(tmp_path: Path):
     )
 
     ckpt_dir = tmp_path / "ckpt_9"
-    dcp.save(
-        {"iteration": 9, "model": full_model.state_dict()},
-        storage_writer=dcp.FileSystemWriter(ckpt_dir),
-        no_dist=True,
-    )
+    state_dict = {"iteration": 9, "model": full_model.state_dict()}
+    writer = dcp.FileSystemWriter(ckpt_dir)
+    if "no_dist" in inspect.signature(dcp.save).parameters:
+        dcp.save(state_dict, storage_writer=writer, no_dist=True)
+    else:
+        dcp.state_dict_saver._save_state_dict(state_dict, storage_writer=writer, no_dist=True)
 
     dst_backbone = nn.Sequential(nn.Linear(8, 16), nn.ReLU(), nn.Linear(16, 4))
     load_backbone_from_dcp_checkpoint(dst_backbone, ckpt_dir, no_dist=True)
