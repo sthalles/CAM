@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Frozen NYU Depth v2 linear depth estimation on Fox (ec35 / accel, 4 GPUs).
+# Preserves exact DINOv3 / prior CAM global batch size = 16 (4 GPUs x 4 = 2 x 8)
+# across 38,400 iterations with SIGLOSS, TTA, and NYU_EIGEN mask.
+#
+# Usage:
+#   sbatch scripts/fox/eval_depth_nyu.sbatch <EVAL_NAME> <CONFIG_YAML> <CKPT_PATH> [TOTAL_ITER]
+#SBATCH --job-name=cam_nyu_depth
+#SBATCH --account=ec35
+#SBATCH --partition=accel
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=20
+#SBATCH --mem=64G
+#SBATCH --gres=gpu:4
+#SBATCH --time=10:00:00
+#SBATCH --output=runs/slurm_nyu_depth_%x_%j.log
+
+set -euo pipefail
+
+EVAL_NAME=${1:?Usage: sbatch $0 <EVAL_NAME> <CONFIG_YAML> <CKPT_PATH> [TOTAL_ITER]}
+CONFIG_FILE=${2:?Missing CONFIG_YAML}
+CKPT_PATH=${3:?Missing CKPT_PATH}
+TOTAL_ITER=${4:-38400}
+
+REPO_DIR="/fp/projects01/ec35/homes/ec-thallesss/representation_learning/src/methods/OT-CAM"
+NYU_ROOT="/fp/projects01/ec35/data/NYU"
+OUT_DIR="${REPO_DIR}/runs/eval_${EVAL_NAME}/nyu_depth"
+
+if [ ! -f "${NYU_ROOT}/nyu_train.txt" ]; then
+  echo "ERROR: NYU Depth dataset not staged at ${NYU_ROOT} (missing nyu_train.txt)." >&2
+  exit 1
+fi
+
+export PATH="/fp/homes01/u01/ec-thallesss/.conda/envs/pt2/bin:${PATH}"
+export PYTHONPATH="${REPO_DIR}:${PYTHONPATH:-}"
+export NCCL_IB_DISABLE="${NCCL_IB_DISABLE:-1}"
+export OMP_NUM_THREADS=1
+
+# Disable NCCL P2P on non-H100/H200 GPUs (Fox RTX 3090 / A100 / A40 / L40S)
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1 || true)
+if ! echo "${GPU_NAME}" | grep -qiE "H100|H200"; then
+  export NCCL_P2P_DISABLE="${NCCL_P2P_DISABLE:-1}"
+fi
+
+cd "${REPO_DIR}"
+mkdir -p "${OUT_DIR}"
+
+pick_free_port() {
+  python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+}
+
+NPROC=${SLURM_GPUS_ON_NODE:-4}
+GLOBAL_BS=16
+BS_PER_GPU=$((GLOBAL_BS / NPROC))
+PORT=$(pick_free_port)
+
+echo "=== Fox Frozen NYU Depth Eval: ${EVAL_NAME} | GPUs=${NPROC} (${GPU_NAME}) | BS=${BS_PER_GPU}x${NPROC}=${GLOBAL_BS} | Port=${PORT} ==="
+
+torchrun --nproc_per_node="${NPROC}" --master_port="${PORT}" -m cam.eval.depth.run \
+  config=cam/eval/depth/configs/config-nyu.yaml \
+  model.config_file="${CONFIG_FILE}" \
+  model.pretrained_weights="${CKPT_PATH}" \
+  datasets.root="${NYU_ROOT}" \
+  bs="${BS_PER_GPU}" \
+  n_gpus="${NPROC}" \
+  scheduler.total_iter="${TOTAL_ITER}" \
+  output_dir="${OUT_DIR}"
+
+echo "=== Completed Fox Frozen NYU Depth Eval: ${OUT_DIR} ==="
+cat "${OUT_DIR}/results-depth.csv" || true

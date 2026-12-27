@@ -155,6 +155,9 @@ def test_cluster_sbatch_safety_and_minimum_gpu_contracts():
 
     for rel_path in (
         "scripts/fox/eval_in1k_linear.sbatch",
+        "scripts/fox/eval_fast_suite.sbatch",
+        "scripts/fox/eval_ade20k.sbatch",
+        "scripts/fox/eval_depth_nyu.sbatch",
         "scripts/fox/train_in1k_lt.sbatch",
         "scripts/olivia/train_in1k_lt.sbatch",
     ):
