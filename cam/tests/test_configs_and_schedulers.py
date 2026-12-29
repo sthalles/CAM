@@ -159,6 +159,7 @@ def test_cluster_sbatch_safety_and_minimum_gpu_contracts():
         "scripts/fox/eval_ade20k.sbatch",
         "scripts/fox/eval_depth_nyu.sbatch",
         "scripts/fox/train_in1k_lt.sbatch",
+        "scripts/olivia/train_in1k.sbatch",
         "scripts/olivia/train_in1k_lt.sbatch",
     ):
         content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")

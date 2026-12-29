@@ -15,6 +15,10 @@ dino:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: true
+  head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
+  head_logit_scale_max: 4.0
   koleo_loss_weight: 0.1
   koleo_loss_distributed: false
   koleo_topk: 1
@@ -42,6 +46,10 @@ ibot:
   head_norm_last_layer: false
   head_nlayers: 3
   head_hidden_dim: 2048
+  head_learnable_logit_scale: true
+  head_logit_scale_init: 1.0
+  head_logit_scale_min: 0.5
+  head_logit_scale_max: 4.0
 gram:
   use_loss: false
   compute_stats: false
@@ -180,20 +188,21 @@ evaluation:
     high_freq: benchmark_high_frequency.yaml
     low_freq: benchmark_low_frequency.yaml
 checkpointing:
-  period: 3750
+  period: 6250
   max_to_keep: 1
   keep_every: 99999999999999999
 global_memory:
   routing_mode: dustbin_uot
-  eviction_mode: clock
+  routing_space: pre_head
+  eviction_mode: novelty_clock
   partition_size: 4096
   num_tasks: 8
   memory_size: 65536
   head_bottleneck_dim: 256
   target_update_size: 512
-  refinement_ratio: 0.30
+  refinement_ratio: 0.50
   refinement_momentum: 0.92
-  threshold_initial: 0.80
+  threshold_initial: 0.35
   threshold_min: 0.0
   threshold_max: 1.05
   adapt_dustbin: true
