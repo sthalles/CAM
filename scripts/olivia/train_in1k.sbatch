@@ -16,7 +16,7 @@
 #SBATCH --nodes=1
 #SBATCH --gpus-per-node=2
 #SBATCH --cpus-per-task=36
-#SBATCH --mem=240G
+#SBATCH --mem=256G
 #SBATCH --time=3-00:00:00
 #SBATCH --output=/cluster/work/projects/nn8104k/silvatha/methods/ot_cam/slurm-%x-%j.out
 
