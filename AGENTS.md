@@ -26,4 +26,4 @@ Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agent
 - **Deploy & monitor all clusters**: Run `bash scripts/push_and_sync.sh` (local `bash -n` + GitHub push + auto-sync/test across open SSH sockets) and `bash scripts/check_clusters.sh`.
 - **LUMI cluster** (`cam-env.sqsh`, `dev-g`/`small-g`/`standard-g`, `IN1k` layout, CXI auto-resume, multi-node hang bisection): see `docs/LUMI.md`.
 - **Olivia & Fox clusters** (GH200 `pytorch_25.12-py3.sif`, RAM billing, `/cluster/work` purge rule, Fox `pt2` env, staged downstream datasets, shared-node I/O rule): see `docs/OLIVIA_AND_FOX.md`.
-- **Baselines & eval suite** (`MaSSL++` spec, prior IEEE TIP audit, reusable checkpoints registry, eval launchers): see `docs/EVAL_SUITE.md`.
+- **Baselines, results & eval suite** (`MaSSL++` spec, prior IEEE TIP audit, reusable checkpoints, eval launchers, live results tables): see `docs/EVAL_SUITE.md` and `docs/RESULTS.md`.

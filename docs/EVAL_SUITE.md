@@ -1,6 +1,6 @@
 # Frozen Evaluation Suite & Prior IEEE TIP Config Audit
 
-Complete reference for auditing prior IEEE TIP configurations/results against the shared OT-CAM scaffold and running every global and dense frozen evaluation benchmark on LUMI (`small-g`, ≤8 GPUs).
+Complete reference for auditing prior IEEE TIP configurations/results against the shared OT-CAM scaffold and running every global and dense frozen evaluation benchmark. For all completed OT-CAM, `MaSSL++`, and Parametric DINOv3 experimental tables, see [RESULTS.md](RESULTS.md).
 
 ---
 
