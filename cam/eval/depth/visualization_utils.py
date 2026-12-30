@@ -6,7 +6,6 @@
 import os
 from typing import Callable
 
-import matplotlib
 import numpy as np
 import torch
 import torchvision.transforms as transforms
@@ -42,6 +41,8 @@ def normalized_tensor_to_pil(
 
 def depth_tensor_to_colorized_pil(depth_tensor: torch.Tensor, cmap="plasma", vmin=None, vmax=None):
     # derived from https://github.com/zhyever/Monocular-Depth-Estimation-Toolbox/blob/main/depth/utils/color_depth.py
+    import matplotlib
+
     value = depth_tensor.detach().cpu().reshape(depth_tensor.shape[-2:]).numpy()
     # normalize
     vmin = value.min() if vmin is None else vmin
