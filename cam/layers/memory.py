@@ -68,6 +68,7 @@ class Memory(BaseMemory):
         # --- Mechanism Disentanglement Ablation Switches ---
         apply_centroid_refinement=True,
         skip_refined_insertion=True,
+        teacher_target_norm="sinkhorn_knopp",  # "sinkhorn_knopp" | "softmax"
         # --- Misc / Legacy Compatibility ---
         target_residual=0.01,
         k_winners=5,
@@ -87,9 +88,13 @@ class Memory(BaseMemory):
         assert routing_mode in ("dustbin_uot", "fifo", "heuristic_aiad"), f"Unknown routing_mode: {routing_mode}"
         assert routing_space in ("post_head", "pre_head"), f"Unknown routing_space: {routing_space}"
         assert eviction_mode in ("clock", "novelty_clock", "fifo"), f"Unknown eviction_mode: {eviction_mode}"
+        assert teacher_target_norm in ("sinkhorn_knopp", "softmax"), (
+            f"Unknown teacher_target_norm: {teacher_target_norm}"
+        )
 
         self.routing_mode = routing_mode
         self.eviction_mode = eviction_mode
+        self.teacher_target_norm = str(teacher_target_norm)
         self._last_insert_second_chance = None
         self.refinement_ratio = float(refinement_ratio)
         self.refinement_momentum = float(refinement_momentum)
@@ -134,7 +139,8 @@ class Memory(BaseMemory):
         if not dist.is_initialized() or dist.get_rank() == 0:
             print(
                 f"--- CAM Config (K={K}, Update={target_update_size}, "
-                f"Routing={routing_mode}/{routing_space}, Eviction={eviction_mode}) ---"
+                f"Routing={routing_mode}/{routing_space}, Eviction={eviction_mode}, "
+                f"TargetNorm={self.teacher_target_norm}) ---"
             )
             print(f"   Nominal Turnover : {self.nominal_turnover:.1f} steps (Max Age: {self.max_age:.1f})")
             print(f"   Target Refine Rho: {self.refinement_ratio} (Adapt tau_ins: {self.adapt_dustbin})")
@@ -598,19 +604,26 @@ class Memory(BaseMemory):
             anchor_embeds = torch.take_along_dim(
                 memory_embeds, indices=anchor_indices.unsqueeze(0), dim=1
             )
-            candidate_support_embeds = torch.take_along_dim(
-                memory_embeds, indices=memory_block_indices.unsqueeze(0), dim=1
-            )
 
             student_logits = student_embeds @ anchor_embeds
             if s_scale is not None:
                 student_logits = student_logits * s_scale
-            teacher_logits_local = (
-                torch.cat((candidate_support_embeds.t(), teacher_embeds), dim=0) @ anchor_embeds
-            )
-            if t_scale is not None:
-                teacher_logits_local = teacher_logits_local * t_scale
-            teacher_probs = self.sinkhorn_knopp_teacher(teacher_logits_local, teacher_temp)[-bs:, :]
+
+            if self.teacher_target_norm == "sinkhorn_knopp":
+                candidate_support_embeds = torch.take_along_dim(
+                    memory_embeds, indices=memory_block_indices.unsqueeze(0), dim=1
+                )
+                teacher_logits_local = (
+                    torch.cat((candidate_support_embeds.t(), teacher_embeds), dim=0) @ anchor_embeds
+                )
+                if t_scale is not None:
+                    teacher_logits_local = teacher_logits_local * t_scale
+                teacher_probs = self.sinkhorn_knopp_teacher(teacher_logits_local, teacher_temp)[-bs:, :]
+            else:
+                teacher_logits_local = teacher_embeds @ anchor_embeds
+                if t_scale is not None:
+                    teacher_logits_local = teacher_logits_local * t_scale
+                teacher_probs = F.softmax(teacher_logits_local.float() / teacher_temp, dim=-1)
 
             if len(student_embeds_shape) == 3:
                 student_logits = student_logits.view(student_embeds_shape[0], student_embeds_shape[1], -1)

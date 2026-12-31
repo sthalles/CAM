@@ -302,6 +302,7 @@ class CAMMetaArch(nn.Module):
             clock_hit_threshold=gm.get("clock_hit_threshold", 0.25),
             apply_centroid_refinement=gm.get("apply_centroid_refinement", True),
             skip_refined_insertion=gm.get("skip_refined_insertion", True),
+            teacher_target_norm=gm.get("teacher_target_norm", "sinkhorn_knopp"),
             refinement_update=gm.get("refinement_update", True),
             k_winners=gm.get("k_winners", 5),
         )
@@ -330,6 +331,7 @@ class CAMMetaArch(nn.Module):
             clock_hit_threshold=lm.get("clock_hit_threshold", 0.25),
             apply_centroid_refinement=lm.get("apply_centroid_refinement", True),
             skip_refined_insertion=lm.get("skip_refined_insertion", True),
+            teacher_target_norm=lm.get("teacher_target_norm", "sinkhorn_knopp"),
             refinement_update=lm.get("refinement_update", True),
             k_winners=lm.get("k_winners", 5),
         )

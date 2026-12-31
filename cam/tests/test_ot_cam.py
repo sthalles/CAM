@@ -530,6 +530,64 @@ def test_learnable_logit_scale_cam_head_and_parametric_compat():
     assert p_out.shape == (4, 64) and p_scale is None
 
 
+def test_teacher_target_norm_softmax_ablation():
+    """teacher_target_norm='softmax' bypasses Sinkhorn-Knopp, produces valid probs, and propagates gradients."""
+    torch.manual_seed(17)
+    mem_sm = _make_memory(
+        K=64,
+        partition_size=16,
+        out_dim=16,
+        num_tasks=2,
+        routing_mode="dustbin_uot",
+        teacher_target_norm="softmax",
+    )
+    mem_sk = _make_memory(
+        K=64,
+        partition_size=16,
+        out_dim=16,
+        num_tasks=2,
+        routing_mode="dustbin_uot",
+        teacher_target_norm="sinkhorn_knopp",
+    )
+    mem_sk.queue.copy_(mem_sm.queue)
+
+    # Create a skewed teacher batch concentrated near slot 0 so Sinkhorn and plain softmax diverge
+    base_dir = mem_sm.queue[:, 0].unsqueeze(0)
+    z_t = F.normalize(base_dir + 0.05 * torch.randn(2, 16, 16), dim=-1)
+    z_s = F.normalize(torch.randn(2, 16, 16), dim=-1).requires_grad_(True)
+    scale = torch.tensor(1.5)
+
+    torch.manual_seed(99)
+    s_sm, t_sm = mem_sm.forward_global(
+        z_s, z_t, student_temp=0.1, teacher_temp=0.07, update_memory=False,
+        student_logit_scale=scale, teacher_logit_scale=scale,
+    )
+    torch.manual_seed(99)
+    s_sk, t_sk = mem_sk.forward_global(
+        z_s.detach(), z_t, student_temp=0.1, teacher_temp=0.07, update_memory=False,
+        student_logit_scale=scale, teacher_logit_scale=scale,
+    )
+
+    assert len(s_sm) == 2 and len(t_sm) == 2
+    for t_prob in t_sm:
+        assert torch.isfinite(t_prob).all()
+        assert torch.allclose(t_prob.sum(dim=-1), torch.ones_like(t_prob[..., 0]), atol=1e-5)
+    # Softmax must genuinely differ from Sinkhorn-Knopp on a skewed batch
+    assert not torch.allclose(t_sm[0], t_sk[0], atol=1e-3), "Expected softmax targets to differ from Sinkhorn-Knopp"
+
+    loss = sum(-(t * F.log_softmax(s / 0.1, dim=-1)).sum(dim=-1).mean() for s, t in zip(s_sm, t_sm))
+    loss.backward()
+    assert z_s.grad is not None and torch.isfinite(z_s.grad).all() and z_s.grad.abs().sum().item() > 0.0
+
+    # Invalid mode must fail fast
+    try:
+        _make_memory(K=32, partition_size=8, teacher_target_norm="invalid_mode")
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("Expected invalid teacher_target_norm to raise AssertionError")
+
+
 if __name__ == "__main__":
     tests = [
         test_nan_meta_init_clean,
@@ -545,6 +603,7 @@ if __name__ == "__main__":
         test_pre_head_routing_space_separates_dense_vs_novel_and_refines_both_banks,
         test_novelty_clock_eviction_protects_isolated_tail_over_redundant_head,
         test_learnable_logit_scale_cam_head_and_parametric_compat,
+        test_teacher_target_norm_softmax_ablation,
     ]
     for fn in tests:
         fn()

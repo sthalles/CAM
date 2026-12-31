@@ -215,6 +215,7 @@ global_memory:
   clock_hit_threshold: 0.25
   apply_centroid_refinement: true
   skip_refined_insertion: true
+  teacher_target_norm: sinkhorn_knopp
 local_memory:
   routing_mode: dustbin_uot
   eviction_mode: clock
@@ -238,3 +239,4 @@ local_memory:
   clock_hit_threshold: 0.25
   apply_centroid_refinement: true
   skip_refined_insertion: true
+  teacher_target_norm: sinkhorn_knopp
