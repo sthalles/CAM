@@ -41,8 +41,8 @@ Validates the **32K Patch Memory (`B_L = 512`)** dense-task hypothesis (Ticket 0
 | **Prior IEEE TIP CAM (`K_L=8K`, 100 ep)** | `— / 78.0%` | `79.5%` | `37.02` | `0.757 / 0.175 / 0.551` *(400ep: `0.755`)* | `63.7` | `—` | `—` | `—` | `—` |
 | **MaSSL++ (`fifo_vitb_100ep`, `K_L=32K`)** | **`78.08 / 78.09%`** | **`79.61%`** | **`37.34`** | **`0.7832 / 0.1597 / 0.5170`** | **`60.96`** | `30.97 / 9.65` | **`64.97 / 41.00`** | **`84.48`** | **`85.15%`** *(7 ds)* |
 | **OT-CAM v1** *(superseded, pre-`refined_mask` fix)* | `76.94 / 76.90%` | `79.07%` | `—` | `—` | `—` | `—` | `—` | `—` | `—` |
-| **OT-CAM v2** (`24688480`, LUMI completed) | *Running `24791646`* | *Running `24791646`* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
-| **OT-CAM v3** (`3486136`, Olivia Ep 34/100) | *Training* | *Training* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
+| **OT-CAM v2** (`24688480` / eval `24791646`, LUMI) | **`78.09 / 77.94%`** | **`79.48%`** | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
+| **OT-CAM v3** (`3486136`, Olivia Ep 52.5/100) | *Training* | *Training* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* | *Pending* |
 
 ### Key Dense-Task Finding (Ticket 05 Validated)
 - Upgrading **Patch Memory** from `K_L = 8,192, B_L = 64` (prior IEEE TIP CAM) to **`K_L = 32,768, B_L = 512`** completely eliminated the dense depth regression: on **NYU Depth v2**, 100-ep `MaSSL++` jumped **`+0.026 a1` (`0.757 → 0.7832`)**, **`-0.015 abs_rel` (`0.175 → 0.1597`)**, and **`-0.034 rmse` (`0.551 → 0.5170`)** — beating prior **400-ep** CAM (`0.755`) by `+0.028 a1` and beating **400-ep** Parametric DINOv3 on `abs_rel` (`0.1597` vs `0.163`) while matching `rmse` (`0.517`) at just 100 epochs.
@@ -55,11 +55,13 @@ Validates the **32K Patch Memory (`B_L = 512`)** dense-task hypothesis (Ticket 0
 
 Controlled causal stress test holding class visual diversity fixed while artificially repeating `100` deterministic classes (`skew_seed = 0`) **`10×`** relative to the remaining `900` classes (`1×`). Exact theoretical sampling share: **`52.63%`** top-100 / **`47.37%`** bottom-900 (**`10.00×`** ratio).
 
-| Model (`K_G = 65,536, K_L = 32,768`) | LUMI Job | Top-100 Slot Share (Mean Slots/Cls) | Bottom-900 Slot Share (Mean Slots/Cls) | **Slot Skew Ratio** | Reclaimed Tail Slots | k-NN Overall (Head / Tail) | Linear Overall (Head / Tail) |
+| Model (`K_G = 65,536, K_L = 32,768`) | LUMI Job | Top-100 Slot Share (Mean Slots/Cls) | Bottom-900 Slot Share (Mean Slots/Cls) | **Slot Skew Ratio** | Reclaimed Tail Slots | k-NN `k=20` Overall (Head / Tail) | **Linear Overall (Head / Tail)** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **MaSSL++ (`fifo_vitb_in1k_skewed`)** | `24772756` | `52.97%` (`347.1`) | `47.03%` (`34.2`) | **`10.14×`** | `0` (baseline) | *Running `24791648`* | *Running `24791648`* |
-| **OT-CAM v2 (`ot_cam_vitb_in1k_skewed`)** | `24772755` | **`47.05%`** (`308.3`) | **`52.95%`** (`38.6`) | **`8.00×`** | **`+3,880` (`+12.9%`/cls)** | *Running `24791647`* | *Running `24791647`* |
+| **MaSSL++ (`fifo_vitb_in1k_skewed`)** | `24772756` / `24791648` | `52.97%` (`347.1`) | `47.03%` (`34.2`) | **`10.14×`** | `0` (baseline) | `72.30%` (`73.00 / 72.23`) | `75.53%` (`75.92 / 75.48`) |
+| **OT-CAM v2 (`ot_cam_vitb_in1k_skewed`)** | `24772755` / `24791647` | **`47.05%`** (`308.3`) | **`52.95%`** (`38.6`) | **`8.00×`** | **`+3,880` (`+12.9%`/cls)** | **`72.52%`** (**`73.62 / 72.40`**) | **`75.60%`** (**`76.36 / 75.52`**) |
+| **Δ (`OT-CAM v2 − MaSSL++`)** | — | `-5.92%` | `+5.92%` | **`-21%` skew** | `+3,880` slots | **`+0.22%`** (`+0.62 / +0.17`) | **`+0.08%`** (`+0.44 / +0.04`) |
 
-### Key Causal Finding (Proposition 1 Empirical Proof)
+### Key Causal Findings (Propositions 1 & 3 Empirical Proof)
 - **Passive FIFO (`MaSSL++`)** reproduces the `10.00×` artificial repetition linearly (`10.14×` slot ratio), surrendering `52.97%` of the 65,536-slot bank to 10% of the classes.
-- Even **`OT-CAM v2`** (`post_head` only, *before* `pre_head` routing and `novelty_clock`) compresses the slot ratio by **`-21%`** (`10.14× → 8.00×`), reclaiming **`+3,880` slots** (`+12.9%` slots per non-oversampled class) purely by refining repeated views into existing prototypes.
+- Even **`OT-CAM v2`** (`post_head` only, *before* `pre_head` routing and `novelty_clock`) compresses the slot ratio by **`-21%`** (`10.14× → 8.00×`), reclaiming **`+3,880` slots** (`+12.9%` slots per non-oversampled class) and improving **both Tail (`+0.17%` k-NN20) and Head (`+0.62%` k-NN20, `+0.44%` Linear)** — directly illustrating both **Proposition 1** (tail capacity preservation) and **Proposition 3** (centroid refinement denoising redundant head views instead of storing near-duplicate copies).
+- **Balanced 100-ep `v1 → v2` ablation:** Fixing `refined_mask` quantile adaptation and `ot_eps=0.02` lifted Balanced 100-ep OT-CAM by **`+1.15%` k-NN10 (`76.94% → 78.09%`)** and **`+0.41%` Linear (`79.07% → 79.48%`)**, already beating Parametric DINOv3 (`76.9% / 79.1%`) before adding `OT-CAM v3` (`3486136`).
